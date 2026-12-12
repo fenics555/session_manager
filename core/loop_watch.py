@@ -1,4 +1,4 @@
-﻿import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata
+﻿import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_queue as cq
@@ -31,6 +31,7 @@ BACKEND_PROBES = (
 POLL_SEC = 4
 STALL_SEC = 110
 RECENT_SEC = 300
+ACTIVE_SEC = 600
 SPIKE_BYTES = 65536
 PROBE_TIMEOUT = 1.5
 # PLAN_LOOP_WATCH_UPGRADE Этап 1–2 (08.12.2026): Kilo-контур, строго mode=ro.
@@ -133,6 +134,7 @@ STALL_ENABLED = "--stall" in sys.argv
 SPIKE_ENABLED = "--spike" in sys.argv
 STALL_SEC = int(arg("--stall-sec", STALL_SEC))
 RECENT_SEC = int(arg("--recent-sec", RECENT_SEC))
+ACTIVE_SEC = int(arg("--active-sec", ACTIVE_SEC))
 SPIKE_BYTES = int(arg("--spike-bytes", SPIKE_BYTES))
 PREV_SIZE = arg("--prev-size")
 PROBE_REACHABLE = arg("--probe-reachable")
@@ -544,6 +546,17 @@ def journal_add(key):
     except Exception:
         pass
     return logj
+
+
+def except_log(where, e):
+    # Живой тест 12.12.2026: молчаливый except pass = потерянная причина отказа.
+    tb = traceback.format_exc()
+    try:
+        if _HL is not None:
+            _HL.emit("SYS", "ERROR", "loop_watch", "except", "%s: %s" % (where, tb))
+    except Exception:  # noqa: BLE001
+        pass
+    inbox_write("[ИСКЛЮЧЕНИЕ] %s: %s\n" % (where, tb.strip().splitlines()[-1] if tb.strip() else e), None)
 
 
 def build_uri(conf, sid):
@@ -1168,7 +1181,7 @@ def kilo_pass(last):
             zone = "СТОП" if pct > b["stop"] else "downshift"
             reg[sid]["zone"] = zone
             once(state, "root|" + sid, pct, "[ОКНО %d%% | Задача: %s | dir: %s | %s]" % (pct, title or sid, directory, zone), sid)
-            if zone == "СТОП" and handover_enabled():
+            if zone == "СТОП" and handover_enabled() and upd >= now - ACTIVE_SEC * 1000:
                 pfile, prompt = estafeta_prompt()
                 if prompt:
                     launch_handover(sid, prompt, pfile)
@@ -1191,8 +1204,8 @@ def kilo_pass(last):
         check_ack(last)
         if handover_enabled():
             scan_ready_pairs()
-    except Exception:
-        pass
+    except Exception as e:
+        except_log("kilo_pass", e)
 
 def cline_context():
     try:
