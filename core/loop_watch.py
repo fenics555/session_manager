@@ -591,7 +591,7 @@ def launch_handover(key, prompt, pfile, dry=None, conf=None):
         return None  # дедуп ДО claim: уже запускали — не повторяем (защита от цикла)
     if task.get("_state") != "incoming":
         return None  # пара уже разобрана (processing/archive)
-    claimed = cq.claim(key)
+    claimed = cq.claim(key, limit)
     if claimed is None:
         inbox_write("[ЭСТАФЕТА] key: %s — лимит поколений %d, dead-letter, пауза для владельца\n" % (key, limit), key)
         return None

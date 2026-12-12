@@ -20,12 +20,13 @@ def put(task):
     return path
 
 
-def claim(task_id):
+def claim(task_id, max_gen=None):
+    limit = int(max_gen or MAX_GENERATIONS)
     src = os.path.join(ROOT, "incoming", task_id + ".json")
     if not os.path.exists(src):
         return None
     task = json.load(open(src, encoding="utf-8"))
-    if task.get("generation", 1) > MAX_GENERATIONS:
+    if task.get("generation", 1) > limit:
         dst = os.path.join(_dir("error"), task_id + ".json")
         os.rename(src, dst)
         flag = os.path.join(ROOT, "dead_letter.flag")

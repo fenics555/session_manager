@@ -1,5 +1,5 @@
 {
-  "enabled": false,
+  "enabled": true,
   "queue_root": "D:\\AI\\tools\\session_manager\\queue",
   "max_generations": 3,
   "workspace": "D:\\AI",
