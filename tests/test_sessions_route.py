@@ -74,6 +74,13 @@ else:
         fails += 1
     else:
         print("OK   прогноз шагов и статус защиты в ответе")
+    h2 = FakeHandler()
+    routes_sessions.handle_get(h2, "/api/sessions", {"limit": ["2"]})
+    if h2.body.get("shown") != 2 or h2.body.get("count") != 3 or len(h2.body.get("items") or []) != 2:
+        print("FAIL: компактный лимит не работает:", h2.body.get("shown"), h2.body.get("count"))
+        fails += 1
+    else:
+        print("OK   компактный виджет: limit=2, count=3 (витрина не плодит 500+ строк)")
 
 reg_txt = open(os.path.join(AGENT, "web", "registry.py"), encoding="utf-8").read()
 if '"token", "sessions"' not in reg_txt or '"sessions": routes_sessions' not in reg_txt:
