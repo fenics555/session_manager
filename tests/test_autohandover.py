@@ -38,14 +38,16 @@ else:
     print("OK   нет ACK -> пара не готова")
 
 cq.put({"task_id": "ses_testpair", "session": "ses_testpair", "file": est})
-got = lw.scan_ready_pairs(dry=True, conf=CONF, estafeta_dir=lw.HANDOVER_DIR)
 uri = "vscode://kilocode.kilo-code/open?session=ses_testpair&windowId=_blank"
+CONF_CLI = dict(CONF)
+CONF_CLI["cli"] = r"D:\AI\vscode_ext\kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe"
+got = lw.scan_ready_pairs(dry=True, conf=CONF_CLI, estafeta_dir=lw.HANDOVER_DIR)
 if got != [uri]:
-    print("FAIL: готовая пара не дала URI cold-start:", got)
+    print("FAIL: cli dry (без Popen) должен дать URI cold-start:", got)
     fails += 1
 else:
-    print("OK   готовая пара ESTAFETA + ACK -> URI:", uri)
-if lw.scan_ready_pairs(dry=True, conf=CONF, estafeta_dir=lw.HANDOVER_DIR) != []:
+    print("OK   cli dry-run (Popen не вызывается) -> URI:", uri)
+if lw.scan_ready_pairs(dry=True, conf=CONF_CLI, estafeta_dir=lw.HANDOVER_DIR) != []:
     print("FAIL: дедуп по журналу не сработал (риск бесконечного цикла)")
     fails += 1
 else:

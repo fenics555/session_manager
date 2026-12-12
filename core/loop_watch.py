@@ -586,6 +586,24 @@ def first_prompt_of(text):
     return ""
 
 
+def cli_open(c, prompt, title, dry=None):
+    # Вариант A (владелец, 12.12.2026): чистый новый чат через CLI run; без cli — фолбэк на URI.
+    cli = c.get("cli")
+    if not cli or not prompt:
+        return None
+    exe = cli if os.path.isabs(cli) else shutil.which(cli)
+    if not exe or not os.path.exists(exe):
+        return None
+    if dry:
+        return "cli-dry-run"
+    ws = c.get("workspace") or r"D:\AI"
+    try:
+        subprocess.Popen([exe, "run", prompt, "--dir", ws, "--title", title, "--auto"], creationflags=CREATE)
+        return "cli-opened"
+    except Exception as e:  # noqa: BLE001
+        return "error: %s" % e
+
+
 def launch_handover(key, prompt, pfile, dry=None, conf=None):
     # Этап 3 (12.12.2026): готовая пара = ESTAFETA_<ТЕМА>.md с точным session= + ACK-задача в
     # claim_queue. Дедуп по журналу урны ДО всего; generation <= 3, иначе dead-letter + пауза.
@@ -610,8 +628,8 @@ def launch_handover(key, prompt, pfile, dry=None, conf=None):
         return None
     uri = build_uri(c, key)
     inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), key)
-    res = uri_open(uri, dry)
-    if res != "dry-run" and not res.startswith("opened"):
+    res = cli_open(c, prompt, os.path.basename(pfile), dry) or uri_open(uri, dry)
+    if res not in ("dry-run", "cli-dry-run") and not res.startswith("opened"):
         exe, ws = find_launcher()
         try:
             if exe:
