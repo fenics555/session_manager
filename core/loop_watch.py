@@ -2,6 +2,7 @@
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_queue as cq
+import guards
 
 SESS = os.path.join(os.path.expanduser("~"), ".cline", "data", "sessions")
 ALERT = r"D:\AI\log\urn\cline\LOOP_ALERT.txt"
@@ -143,6 +144,7 @@ HOME = r"D:\AI\tools\session_manager"
 HANDOVER_CONF = arg("--autohandover-conf", os.path.join(HOME, "config", "autohandover.json"))
 HANDOVER_DIR = arg("--estafeta-dir", r"D:\AI\ЭСТАФЕТЫ")
 HANDOVER_LOG = r"D:\AI\log\urn\cline\loop_watch_handover.json"
+PROBE_WARN_STEPS = int(arg("--probe-warn-steps", "15"))
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # SKILL_python_hidden_run.md §3
 PROBE_TIMEOUT = float(arg("--probe-timeout", PROBE_TIMEOUT))
 # 10.12.2026 (консилиум 25 раундов, слово владельца §4.10/§4.1): сторож — единственный писатель
@@ -984,6 +986,33 @@ def once(state, key, sig, line, sid=None):
     state[key + "|ts"] = time.time()
     inbox_write("%s %s %s\n" % (time.strftime("%Y-%m-%d"), time.strftime("%H:%M:%S"), line), sid)
 
+def step_series(con, sid, n=10):
+    out = []
+    for raw in con.execute("SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT ?",
+                           (sid, n)).fetchall():
+        try:
+            d = json.loads(raw[0] if isinstance(raw[0], str) else raw[0].decode("utf-8", "replace"))
+        except Exception:
+            continue
+        tk = d.get("tokens") or {}
+        if tk:
+            out.append((tk.get("input") or 0) + ((d.get("cache") or {}).get("read") or 0))
+    return out
+
+
+def last_text_age(con, sid):
+    for raw in con.execute("SELECT data, time_created FROM part WHERE session_id=? AND json_extract(data,'$.type')='text' ORDER BY time_created DESC LIMIT 1",
+                           (sid,)).fetchall():
+        try:
+            d = json.loads(raw[0] if isinstance(raw[0], str) else raw[0].decode("utf-8", "replace"))
+            if not (d.get("text") or "").strip():
+                continue
+            return max(0.0, (time.time() * 1000 - int(raw[1])) / 1000.0)
+        except Exception:
+            continue
+    return 0.0
+
+
 def kilo_pass(last):
     con = kilo_con()
     if con is None:
@@ -998,14 +1027,14 @@ def kilo_pass(last):
                 "SELECT id, title, directory, parent_id, time_updated, time_created FROM session "
                 "WHERE time_archived IS NULL ORDER BY time_updated DESC"):
             nf, canon, inst = canonize(first_prompt(con, sid))
-            old = prev.get(canon, {})
-            reg[canon] = {
+            status = "acked" if state.get("acked|" + sid) else ("active" if upd >= now - RECENT_SEC * 1000 else "idle")
+            reg[sid] = {
                 "norm_fragment": nf, "canon": canon, "instance": inst,
                 "kind": "root" if parent is None else "sub",
                 "sid": sid,
-                "status": "acked" if state.get("acked|" + sid) else ("active" if upd >= now - RECENT_SEC * 1000 else "idle"),
+                "status": status,
                 "created_at": ts_iso(created), "last_seen": ts_iso(upd),
-                "supersedes": old.get("sid") if old.get("sid") and old.get("sid") != sid else None,
+                "supersedes": guards.supersede(prev, sid, canon),
                 "measured_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             }
             t = kilo_step(con, sid)
@@ -1018,6 +1047,23 @@ def kilo_pass(last):
                     kind, cnt = lp
                     once(state, "loop|" + sid, "%s|%s" % (kind, cnt),
                          "[ПЕТЛЯ KILO | Задача: %s | dir: %s | kind=%s (повторов %d)]" % (title or sid, directory, kind, cnt), sid)
+                calls = kilo_calls(con, sid)
+                rg = guards.retry_guard(calls)
+                if rg:
+                    once(state, "guard|" + sid, "retry:" + rg,
+                         "[ЗАЩИТА RETRY-GUARD | Задача: %s | dir: %s | подряд %d ошибок на %s | команда: ранняя эстафета] | ses: %s"
+                         % (title or sid, directory, guards.CONSEC_ERRORS, rg, sid), sid)
+                elif guards.idle_guard(calls, last_text_age(con, sid)):
+                    once(state, "guard|" + sid, "idle",
+                         "[ЗАЩИТА IDLE | Задача: %s | dir: %s | холостая серия tool-вызовов без ответа модели | команда: ранняя эстафета] | ses: %s"
+                         % (title or sid, directory, sid), sid)
+                if t:
+                    f = guards.forecast(t[0] + t[1], t[2], guards.step_rate(step_series(con, sid)), bands_for_limit(t[2]))
+                    if f and f["steps_to_downshift"] <= PROBE_WARN_STEPS:
+                        pct_now = int((t[0] + t[1]) * 100 / t[2])
+                        once(state, "guard|" + sid, "forecast",
+                             "[ЗАЩИТА ПРОГНОЗ | Задача: %s | dir: %s | окно %d%% | rate ~%d ток/шаг | до downshift %d шагов, до стоп %d | готовь эстафету] | ses: %s"
+                             % (title or sid, directory, pct_now, f["rate"], f["steps_to_downshift"], f["steps_to_stop"], sid), sid)
             if not t[0] and not t[1]:
                 continue  # оборонительный guard: step-finish с пустыми tokens — % не считаем
             b = bands_for_limit(t[2])
