@@ -629,7 +629,7 @@ def launch_handover(key, prompt, pfile, dry=None, conf=None):
     uri = build_uri(c, key)
     inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), key)
     res = cli_open(c, prompt, os.path.basename(pfile), dry) or uri_open(uri, dry)
-    if res not in ("dry-run", "cli-dry-run") and not res.startswith("opened"):
+    if res not in ("dry-run", "cli-dry-run") and not res.endswith("opened"):
         exe, ws = find_launcher()
         try:
             if exe:

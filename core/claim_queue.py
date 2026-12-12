@@ -25,10 +25,16 @@ def claim(task_id, max_gen=None):
     src = os.path.join(ROOT, "incoming", task_id + ".json")
     if not os.path.exists(src):
         return None
-    task = json.load(open(src, encoding="utf-8"))
+    try:
+        task = json.load(open(src, encoding="utf-8"))
+    except OSError:
+        return None  # гонка claim: файл уже перемещён другим claim
     if task.get("generation", 1) > limit:
         dst = os.path.join(_dir("error"), task_id + ".json")
-        os.rename(src, dst)
+        try:
+            os.rename(src, dst)
+        except OSError:
+            return None  # проигравший в гонке за dead-letter
         flag = os.path.join(ROOT, "dead_letter.flag")
         if not os.path.exists(flag):
             fd = os.open(flag, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
