@@ -1,0 +1,140 @@
+{
+  "file": "key_rule.json",
+  "version": "1.1",
+  "date": "2026-12-12",
+  "source": "итог 25-раундового консилиума по узлу ses_ + сторож + Kilo/Cline (слово владельца §4.10/§4.1, 10.12.2026)",
+  "home_of": [
+    "канонизация первого промпта",
+    "поля реестра sessions_registry.json",
+    "зоны bands(limit)"
+  ],
+  "canonicalization": {
+    "steps": [
+      "NFKC",
+      "casefold",
+      "NFC"
+    ],
+    "char_filter": "\\p{L}\\p{N}",
+    "token_split": "разделитель — последовательности запрещённых символов",
+    "token_min_len": 2,
+    "first_tokens": 3,
+    "join": "-",
+    "max_len": 64,
+    "marker": "INSTANCE:"
+  },
+  "registry": {
+    "path": "D:\\AI\\log\\urn\\cline\\sessions_registry.json",
+    "writer_mono": "сторож loop_watch — единственный писатель (tmp + os.replace)",
+    "scope": "все активные сессии, включая субагентные (без LIMIT, без parent_id IS NULL)",
+    "fields": [
+      "norm_fragment",
+      "canon",
+      "instance",
+      "kind",
+      "sid",
+      "status",
+      "created_at",
+      "last_seen",
+      "supersedes",
+      "measured_at"
+    ],
+    "statuses": [
+      "OK_FROM_BOARD",
+      "OK_FROM_REGISTRY",
+      "AMBIGUOUS_KEY",
+      "KEY_ABSENT",
+      "UNKNOWN"
+    ],
+    "on_unknown": "NO_COMMAND",
+    "instance_rule": "INSTANCE — опциональный маркер (при AMBIGUOUS_KEY); регистрация всех активных сессий без обязательного INSTANCE (слово владельца 12.12.2026)",
+    "entry_status_values": [
+      "active",
+      "idle",
+      "acked",
+      "archived"
+    ],
+    "channel_rule": "первичный канал ses_ — вывод инструмента (board_read self -> OK_FROM_BOARD); иначе реестр -> OK_FROM_REGISTRY; иное -> AMBIGUOUS_KEY / KEY_ABSENT / UNKNOWN + NO_COMMAND; нет key_rule/реестра -> UNKNOWN/approx, не провал ноги"
+  },
+  "bands": {
+    "le_131072": {
+      "green_max": 45,
+      "downshift": 70,
+      "stop": 80
+    },
+    "ge_262144": {
+      "green_max": 45,
+      "downshift": 90,
+      "stop": 95
+    },
+    "counter_fallback": {
+      "attention": 40,
+      "fatigue": 55,
+      "handover": 70,
+      "only_when": "UNKNOWN/NO_MEASURE",
+      "mark": "approx"
+    }
+  },
+  "test_vectors": [
+    {
+      "input": "Привет, мир",
+      "norm_fragment": "привет-мир",
+      "canon": "привет-мир",
+      "instance": "INSTANCE:привет-мир"
+    },
+    {
+      "input": "Hello World",
+      "norm_fragment": "hello-world",
+      "canon": "hello-world",
+      "instance": "INSTANCE:hello-world"
+    },
+    {
+      "input": "Straße Test",
+      "norm_fragment": "strasse-test",
+      "canon": "strasse-test",
+      "instance": "INSTANCE:strasse-test",
+      "why": "casefold: ß -> ss"
+    },
+    {
+      "input": "Я тест ok",
+      "norm_fragment": "тест-ok",
+      "canon": "тест-ok",
+      "instance": "INSTANCE:тест-ok",
+      "why": "токен 'я' (1 символ) отброшен (min_len=2)"
+    },
+    {
+      "input": "Один два три четыре",
+      "norm_fragment": "один-два-три-четыре",
+      "canon": "один-два-три",
+      "instance": "INSTANCE:один-два-три",
+      "why": "canon — первые 3 токена"
+    },
+    {
+      "input": "ﬁle test",
+      "norm_fragment": "file-test",
+      "canon": "file-test",
+      "instance": "INSTANCE:file-test",
+      "why": "NFKC: лигатура ﬁ -> fi"
+    },
+    {
+      "input": "é test",
+      "norm_fragment": "test",
+      "canon": "test",
+      "instance": "INSTANCE:test",
+      "why": "NFKC+combining: e+U+0301 -> é; токен 'é' (1 символ) отброшен"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbb cccccccccccccccccccccc dddd",
+      "norm_fragment": "aaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbb-cccccccccccccccccccccc-dddd",
+      "canon": "aaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbb-cccccccccccccccccc",
+      "instance": "INSTANCE:aaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbb-cccccccccccccccccc",
+      "why": "join 68 > 64 -> обрезка до 64 (первые 3 токена); dddd не входит (first_tokens=3)"
+    },
+    {
+      "input": "Ёж тест",
+      "norm_fragment": "ёж-тест",
+      "canon": "ёж-тест",
+      "instance": "INSTANCE:ёж-тест",
+      "why": "casefold: Ё -> ё"
+    }
+  ]
+}

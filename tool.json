@@ -1,0 +1,24 @@
+{
+  "id": "session_manager",
+  "title": "ЦЕНТРАЛЬНЫЙ УЗЕЛ СЕССИЙ: сторож + замер окна + Auto-Handover",
+  "engine": "core\\loop_watch.py",
+  "kind": "agent",
+  "group": "Сторож и сессии",
+  "needs_creo": false,
+  "class": "Г",
+  "readme": "README.md",
+  "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--dry-run] [--stall] [--spike]"],
+  "commands": ["once", "autohandover", "dry-run", "stall", "spike"],
+  "inputs": [
+    {"name": "key_rule", "type": "path", "default": "config\\key_rule.json", "desc": "дом канонизации и bands(limit) (ге262144: 90/95)"},
+    {"name": "registry", "type": "path", "default": "D:\\AI\\log\\urn\\cline\\sessions_registry.json", "desc": "реестр, моно-писатель — этот инструмент"},
+    {"name": "inbox_dir", "type": "path", "default": "D:\\AI\\log\\urn\\cline", "desc": "персональные inbox_<ses_>.md"},
+    {"name": "queue", "type": "path", "default": "queue\\", "desc": "файл-очередь claim (только локальный том D:)"},
+    {"name": "max_generations", "type": "int", "default": 3, "desc": "лимит авто-эстафет без прогресса -> dead-letter + флаг паузы"},
+    {"name": "lock", "type": "path", "default": "D:\\AI\\log\\urn\\cline\\loop_watch.lock", "desc": "единственный экземпляр (handle-based pid_alive, OpenProcess)"}
+  ],
+  "outputs": {"journal": "D:\\AI\\log\\urn\\cline\\loop_watch_handover.json", "log": "D:\\AI\\log\\urn\\cline\\loop_watch_console.log"},
+  "settings": "config\\autohandover.json",
+  "deps": [],
+  "approval": false
+}

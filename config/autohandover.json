@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "queue_root": "D:\\AI\\tools\\session_manager\\queue",
+  "max_generations": 3,
+  "workspace": "D:\\AI",
+  "uri_template": "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"
+}

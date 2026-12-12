@@ -1,0 +1,55 @@
+import json
+import os
+
+MAX_GENERATIONS = 3
+ROOT = os.environ.get("SESSION_MANAGER_QUEUE") or r"D:\AI\tools\session_manager\queue"
+
+
+def _dir(name):
+    path = os.path.join(ROOT, name)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def put(task):
+    task.setdefault("generation", 1)
+    path = os.path.join(_dir("incoming"), task["task_id"] + ".json")
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(task, f, ensure_ascii=False)
+    return path
+
+
+def claim(task_id):
+    src = os.path.join(ROOT, "incoming", task_id + ".json")
+    if not os.path.exists(src):
+        return None
+    task = json.load(open(src, encoding="utf-8"))
+    if task.get("generation", 1) > MAX_GENERATIONS:
+        dst = os.path.join(_dir("error"), task_id + ".json")
+        os.rename(src, dst)
+        flag = os.path.join(ROOT, "dead_letter.flag")
+        if not os.path.exists(flag):
+            fd = os.open(flag, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+        return None
+    dst = os.path.join(_dir("processing"), task_id + ".json")
+    try:
+        os.rename(src, dst)
+        return dst
+    except OSError:
+        return None
+
+
+def archive(task_path):
+    dst = os.path.join(_dir("archive"), os.path.basename(task_path))
+    os.rename(task_path, dst)
+    return dst
+
+
+def bump(task_path):
+    task = json.load(open(task_path, encoding="utf-8"))
+    task["generation"] = task.get("generation", 1) + 1
+    with open(task_path, "w", encoding="utf-8") as f:
+        json.dump(task, f, ensure_ascii=False)
+    return task["generation"]
