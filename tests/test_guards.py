@@ -22,6 +22,29 @@ if guards.step_rate([1000, 900, 800]) != 100.0 or guards.step_rate([1000]) != 0:
 else:
     print("OK   step_rate")
 
+# Этап 3: калибровка — прогрев кэша отсечён, окно 20 шагов
+warm = list(reversed([1000, 9000, 9100, 9200, 9300, 9400]))
+if guards.step_rate(warm) != 100.0:
+    print("FAIL: step_rate не отсек прогрев кэша", guards.step_rate(warm))
+    fails += 1
+else:
+    print("OK   step_rate: прогрев отсечён (наивный дал бы ~1680)")
+win = list(reversed([1000, 1050, 1100, 2000, 2900] + [3000 + 100 * i for i in range(20)]))
+if guards.step_rate(win) != 100.0:
+    print("FAIL: step_rate окно 20 шагов", guards.step_rate(win))
+    fails += 1
+else:
+    print("OK   step_rate: окно 20 (наивный дал бы ~162.5)")
+if guards.step_rate(list(reversed([5000, 4000, 3000, 2000, 1000]))) != 0:
+    print("FAIL: step_rate на убывающей серии должен давать 0")
+    fails += 1
+cal = guards.forecast(202360, 262144, guards.step_rate(list(reversed([1000, 9000, 9100, 9200, 9300, 9400]))), band)
+if cal["steps_to_downshift"] != 335 or cal["steps_to_stop"] != 466:
+    print("FAIL: forecast на калиброванном rate", cal)
+    fails += 1
+else:
+    print("OK   forecast на калиброванном rate 100 -> downshift 335, stop 466 (наивный rate завысил бы)")
+
 calls = [("bash:x", ""), ("bash:y", "err1"), ("bash:z", "err2"), ("bash:w", "err3")]
 if guards.retry_guard(calls) != "bash":
     print("FAIL: retry_guard")

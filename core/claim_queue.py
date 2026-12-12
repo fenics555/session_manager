@@ -41,6 +41,20 @@ def claim(task_id):
         return None
 
 
+def peek(task_id):
+    # Read-only взгляд на задачу (готовая пара ESTAFETA + ACK); перемещения не делает.
+    for d in ("incoming", "processing", "archive", "error"):
+        p = os.path.join(ROOT, d, task_id + ".json")
+        if os.path.exists(p):
+            try:
+                task = json.load(open(p, encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                return None
+            task["_state"] = d
+            return task
+    return None
+
+
 def archive(task_path):
     dst = os.path.join(_dir("archive"), os.path.basename(task_path))
     os.rename(task_path, dst)

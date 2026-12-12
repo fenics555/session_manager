@@ -14,10 +14,27 @@
 - `launch.bat` — единственный launch-origin (ASCII, скрытный запуск по `Python\SKILL_python_hidden_run.md` §3).
 - `tests\` — канонизация, claim-очередь, shims, паттерны, SKILL_MAP ast.
 
+## Этап 3 (12.12.2026)
+- `core\guards.py` `step_rate` — калибровка: окно 20 шагов (`STEP_WINDOW`) + отсечение
+  начального прогрева кэша (`WARMUP_STEPS`); считаются только положительные приросты —
+  прогноз шагов до 90%/95% перестал завышать.
+- `core\claim_queue.py` — `peek()` (read-only взгляд на задачу для готовой пары).
+- Auto-Handover (`core\loop_watch.py`): готовая пара = `ESTAFETA_<ТЕМА>.md` с точным
+  `session=<ses_>` + ACK-задача в `claim_queue`; запуск нового чистого окна по URI cold-start
+  (`uri_template` в `config\autohandover.json`, `windowId=_blank` — проба `D:\AI\PROBA\`);
+  дедуп по журналу урны ДО claim, `generation <= 3`, иначе `error/` + `dead_letter.flag` (пауза).
+  `enabled` по-прежнему выключен — включается только словом владельца.
+- Дашборд витрины (порт 8765): маршрут `/api/sessions` (`tools\agent\web\routes_sessions.py`,
+  только чтение реестра) + виджет «Живые окна» (полоска зелёная / жёлтая 90% / красная 95%,
+  прогноз ходов, статус защиты). Пороги — из `config\key_rule.json`, в UI не дублируются.
+
 ## Переходники (страховка, снимаются после подтверждения)
 - `D:\AI\tools\agent\loop_watch\loop_watch.py` → `core\loop_watch.py`
 - `D:\AI\tools\chrome_kilo_bridge\noga.py` → `noga.py`
 Оригиналы — `D:\AI\log\urn\kilo\session_manager_arch\backup\`.
 
 ## Запуск тестов
-`python -X utf8 tests\test_key_rule.py` · `test_claim_queue.py` · `test_shims.py` · `test_patterns.py` · `check_skillmap_ast.py core\loop_watch.py`
+`python -X utf8 tests\test_key_rule.py` · `test_claim_queue.py` · `test_shims.py` · `test_patterns.py` ·
+`test_guards.py` · `test_guard_wiring.py` (wiring `once -> inbox_<ses_>.md`) · `test_autohandover.py`
+(готовая пара + generation>3, dry-run в `PROBA\`) · `test_sessions_route.py` ·
+`check_skillmap_ast.py core\loop_watch.py`

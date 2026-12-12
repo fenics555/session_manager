@@ -1,6 +1,8 @@
 CONSEC_ERRORS = 3
 IDLE_MIN_CALLS = 6
 IDLE_TEXT_AGE_SEC = 120
+STEP_WINDOW = 20
+WARMUP_STEPS = 3
 
 
 def forecast(used, den, rate, band):
@@ -26,10 +28,21 @@ def idle_guard(tool_calls, last_text_age_sec, min_calls=IDLE_MIN_CALLS, min_age=
     return False
 
 
-def step_rate(series):
+def step_rate(series, window=STEP_WINDOW, warmup=WARMUP_STEPS):
+    # series — step-finish от новых к старым; калибровка (Этап 3): окно 20 шагов +
+    # отсечение начального прогрева кэша, иначе прогноз шагов до 90/95 завышен.
     if len(series) < 2:
         return 0
-    return (series[0] - series[-1]) / (len(series) - 1)
+    chrono = list(reversed(series))
+    if len(chrono) > warmup + 1:
+        chrono = chrono[warmup:]
+    chrono = chrono[-window:]
+    if len(chrono) < 2:
+        return 0
+    deltas = [b - a for a, b in zip(chrono, chrono[1:]) if b > a]
+    if not deltas:
+        return 0
+    return round(sum(deltas) / len(deltas), 1)
 
 
 def supersede(prev, sid, canon):

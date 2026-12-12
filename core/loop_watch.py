@@ -522,40 +522,120 @@ def estafeta_prompt():
             continue
     return None, None
 
-def launch_handover(key, prompt, pfile):
-    # Этап 4: один старт на session_id (дедуп через журнал урны ДО всего), запуск только скрытно
-    # (SKILL_python_hidden_run.md §3). Линчающий файл не найден — адресная строка INBOX + журнал.
+def handover_conf():
     try:
+        return json.load(open(HANDOVER_CONF, encoding="utf-8")) or {}
+    except Exception:
+        return {}
+
+
+def journal_read():
+    try:
+        return json.load(open(HANDOVER_LOG, encoding="utf-8")) if os.path.exists(HANDOVER_LOG) else {}
+    except Exception:
+        return {}
+
+
+def journal_add(key):
+    logj = journal_read()
+    logj[key] = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        json.dump(logj, open(HANDOVER_LOG, "w", encoding="utf-8"))
+    except Exception:
+        pass
+    return logj
+
+
+def build_uri(conf, sid):
+    # 12.12.2026 (проба D:\AI\PROBA\sm_uri_coldstart_probe.py): HKCR vscode: -> обработчик
+    # kilocode.kilo-code; windowId=_blank = новое чистое окно (cold-start), а не переиспользование.
+    tpl = conf.get("uri_template") or "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"
+    return tpl.format(session=sid)
+
+
+def uri_open(uri, dry=None):
+    if dry if dry is not None else DRY_RUN:
+        return "dry-run"
+    try:
+        os.startfile(uri)
+        return "opened"
+    except Exception as e:
+        return "error: %s" % e
+
+
+def first_prompt_of(text):
+    for ln in text.splitlines():
+        if ln.startswith("АВТОСТАРТ:"):
+            return ln.split(":", 1)[1].strip()
+    for ln in text.splitlines():
+        if ln.strip():
+            return ln.strip()
+    return ""
+
+
+def launch_handover(key, prompt, pfile, dry=None, conf=None):
+    # Этап 3 (12.12.2026): готовая пара = ESTAFETA_<ТЕМА>.md с точным session= + ACK-задача в
+    # claim_queue. Дедуп по журналу урны ДО всего; generation <= 3, иначе dead-letter + пауза.
+    c = conf or handover_conf()
+    task = cq.peek(key)
+    if task is None:
         try:
             cq.put({"task_id": key, "session": key, "prompt": prompt, "file": pfile})
         except FileExistsError:
-            return
-        claimed = cq.claim(key)
-        if claimed is None:
-            inbox_write("[ЭСТАФЕТА] key: %s — лимит поколений %d, dead-letter, пауза для владельца\n" % (key, cq.MAX_GENERATIONS), key)
-            return
-        logj = {}
-        if os.path.exists(HANDOVER_LOG):
-            logj = json.load(open(HANDOVER_LOG, encoding="utf-8"))
-        if key in logj:
-            cq.archive(claimed)
-            return
+            return None
+        task = cq.peek(key)
+    gen = task.get("generation", 1)
+    limit = int(c.get("max_generations") or cq.MAX_GENERATIONS)
+    logj = journal_read()
+    if key in logj:
+        return None  # дедуп ДО claim: уже запускали — не повторяем (защита от цикла)
+    if task.get("_state") != "incoming":
+        return None  # пара уже разобрана (processing/archive)
+    claimed = cq.claim(key)
+    if claimed is None:
+        inbox_write("[ЭСТАФЕТА] key: %s — лимит поколений %d, dead-letter, пауза для владельца\n" % (key, limit), key)
+        return None
+    uri = build_uri(c, key)
+    inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), key)
+    res = uri_open(uri, dry)
+    if res != "dry-run" and not res.startswith("opened"):
         exe, ws = find_launcher()
-        inbox_write("[ЭСТАФЕТА] dir: %s | файл: %s\n" % (ws, pfile), key)
-        if DRY_RUN:
-            print("DRY-RUN handover:", key, "|", prompt[:80])
-        elif exe:
-            if "code" in os.path.basename(exe).lower():
+        try:
+            if exe:
                 subprocess.Popen([exe, ws], creationflags=CREATE)
-            else:
-                subprocess.Popen([exe, "run", prompt], creationflags=CREATE)
-        else:
-            inbox_write("[ЭСТАФЕТА] key: %s — launcher не найден, нужна новая нога вручную\n" % key, key)
-        logj[key] = time.strftime("%Y-%m-%d %H:%M:%S")
-        json.dump(logj, open(HANDOVER_LOG, "w", encoding="utf-8"))
-        cq.archive(claimed)
-    except Exception:
-        pass
+                res = "fallback-opened"
+        except Exception as e:
+            res = "error: %s" % e
+        if not res.endswith("opened"):
+            inbox_write("[ЭСТАФЕТА] key: %s — URI не открыт: %s\n" % (key, res), key)
+            cq.bump(claimed)
+            return None
+    journal_add(key)
+    cq.archive(claimed)
+    return uri
+
+
+def scan_ready_pairs(dry=None, conf=None, estafeta_dir=None):
+    c = conf or handover_conf()
+    if not c.get("enabled"):
+        return []
+    launched = []
+    for p in glob.glob(os.path.join(estafeta_dir or HANDOVER_DIR, "ESTAFETA_*.md")):
+        try:
+            text = open(p, encoding="utf-8").read()
+        except Exception:
+            continue
+        m = re.search(r"session=([\w]+)", text) or re.search(r"\bses_[\w]+\b", text)
+        if not m:
+            continue
+        sid = m.group(1)
+        if cq.peek(sid) is None:
+            continue  # ACK в claim_queue нет — пара не готова
+        uri = launch_handover(sid, first_prompt_of(text), p, dry=dry, conf=c)
+        if uri:
+            launched.append(uri)
+    return launched
+
 
 def inbox_write(line, sid=None):
     # 10.12.2026 (консилиум): первичный — персональный inbox_<ses_>.md; общий INBOX.md —
@@ -976,6 +1056,12 @@ def kilo_loop(con, sid):
             return ("aborted", 0)
     return None
 
+def guard_line(kind, title, directory, detail, sid, command="ранняя эстафета"):
+    # Один дом строки сигнала защиты — его же проверяет тест wiring (tests\test_guard_wiring.py).
+    return "[ЗАЩИТА %s | Задача: %s | dir: %s | %s | команда: %s] | ses: %s" % (
+        kind, title or sid, directory, detail, command, sid)
+
+
 def once(state, key, sig, line, sid=None):
     if state.get(key) == sig:
         return
@@ -986,7 +1072,7 @@ def once(state, key, sig, line, sid=None):
     state[key + "|ts"] = time.time()
     inbox_write("%s %s %s\n" % (time.strftime("%Y-%m-%d"), time.strftime("%H:%M:%S"), line), sid)
 
-def step_series(con, sid, n=10):
+def step_series(con, sid, n=guards.STEP_WINDOW):
     out = []
     for raw in con.execute("SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT ?",
                            (sid, n)).fetchall():
@@ -1040,6 +1126,17 @@ def kilo_pass(last):
             t = kilo_step(con, sid)
             if t is None:
                 continue
+            if not t[0] and not t[1]:
+                continue  # оборонительный guard: step-finish с пустыми tokens — % не считаем
+            b = bands_for_limit(t[2])
+            rate = guards.step_rate(step_series(con, sid))
+            f = guards.forecast(t[0] + t[1], t[2], rate, b) if rate else None
+            pct = int((t[0] + t[1]) * 100 / t[2])
+            reg[sid]["pct"] = pct
+            reg[sid]["rate"] = rate
+            reg[sid]["forecast"] = f
+            reg[sid]["limit"] = t[2]
+            prot = "ok"
             # Петли проверяем независимо от % окна — только для активных сессий (RECENT_SEC).
             if upd >= now - RECENT_SEC * 1000:
                 lp = kilo_loop(con, sid)
@@ -1050,27 +1147,26 @@ def kilo_pass(last):
                 calls = kilo_calls(con, sid)
                 rg = guards.retry_guard(calls)
                 if rg:
+                    prot = "retry-guard"
                     once(state, "guard|" + sid, "retry:" + rg,
-                         "[ЗАЩИТА RETRY-GUARD | Задача: %s | dir: %s | подряд %d ошибок на %s | команда: ранняя эстафета] | ses: %s"
-                         % (title or sid, directory, guards.CONSEC_ERRORS, rg, sid), sid)
+                         guard_line("RETRY-GUARD", title, directory,
+                                    "подряд %d ошибок на %s" % (guards.CONSEC_ERRORS, rg), sid), sid)
                 elif guards.idle_guard(calls, last_text_age(con, sid)):
+                    prot = "idle-guard"
                     once(state, "guard|" + sid, "idle",
-                         "[ЗАЩИТА IDLE | Задача: %s | dir: %s | холостая серия tool-вызовов без ответа модели | команда: ранняя эстафета] | ses: %s"
-                         % (title or sid, directory, sid), sid)
-                if t:
-                    f = guards.forecast(t[0] + t[1], t[2], guards.step_rate(step_series(con, sid)), bands_for_limit(t[2]))
-                    if f and f["steps_to_downshift"] <= PROBE_WARN_STEPS:
-                        pct_now = int((t[0] + t[1]) * 100 / t[2])
-                        once(state, "guard|" + sid, "forecast",
-                             "[ЗАЩИТА ПРОГНОЗ | Задача: %s | dir: %s | окно %d%% | rate ~%d ток/шаг | до downshift %d шагов, до стоп %d | готовь эстафету] | ses: %s"
-                             % (title or sid, directory, pct_now, f["rate"], f["steps_to_downshift"], f["steps_to_stop"], sid), sid)
-            if not t[0] and not t[1]:
-                continue  # оборонительный guard: step-finish с пустыми tokens — % не считаем
-            b = bands_for_limit(t[2])
-            pct = int((t[0] + t[1]) * 100 / t[2])
+                         guard_line("IDLE", title, directory,
+                                    "холостая серия tool-вызовов без ответа модели", sid), sid)
+                if f and f["steps_to_downshift"] <= PROBE_WARN_STEPS:
+                    if prot == "ok":
+                        prot = "forecast"
+                    once(state, "guard|" + sid, "forecast",
+                         "[ЗАЩИТА ПРОГНОЗ | Задача: %s | dir: %s | окно %d%% | rate ~%d ток/шаг | до downshift %d шагов, до стоп %d | готовь эстафету] | ses: %s"
+                         % (title or sid, directory, pct, f["rate"], f["steps_to_downshift"], f["steps_to_stop"], sid), sid)
+            reg[sid]["protection"] = prot
             if pct < b["downshift"]:
                 continue
             zone = "СТОП" if pct > b["stop"] else "downshift"
+            reg[sid]["zone"] = zone
             once(state, "root|" + sid, pct, "[ОКНО %d%% | Задача: %s | dir: %s | %s]" % (pct, title or sid, directory, zone), sid)
             if zone == "СТОП" and handover_enabled():
                 pfile, prompt = estafeta_prompt()
@@ -1093,6 +1189,8 @@ def kilo_pass(last):
             once(state, "sub|" + sid, v, "[ПЕТЛЯ СУБАГЕНТА | Родитель: %s | Задача: %s | %s]" % (ptitle, title or sid, v), sid)
         registry_save(reg)
         check_ack(last)
+        if handover_enabled():
+            scan_ready_pairs()
     except Exception:
         pass
 
