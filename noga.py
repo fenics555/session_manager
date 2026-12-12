@@ -59,8 +59,8 @@ if os.path.exists(KR):
     bands = json.load(open(KR, encoding="utf-8")).get("bands", {})
     band = bands.get("ge_262144") if den >= 262144 else bands.get("le_131072")
 series = []
-for raw in con.execute("SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT 10",
-                       (sid,)).fetchall():
+for raw in con.execute("SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT ?",
+                       (sid, guards.STEP_WINDOW)).fetchall():
     try:
         d = json.loads(raw[0] if isinstance(raw[0], str) else raw[0].decode("utf-8", "replace"))
     except Exception:
