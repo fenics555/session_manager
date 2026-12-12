@@ -638,7 +638,7 @@ def scan_ready_pairs(dry=None, conf=None, estafeta_dir=None):
             text = open(p, encoding="utf-8").read()
         except Exception:
             continue
-        m = re.search(r"session=([\w]+)", text) or re.search(r"\bses_[\w]+\b", text)
+        m = re.search(r"session=([\w]+)", text) or re.search(r"(\bses_[\w]+\b)", text)
         if not m:
             continue
         sid = m.group(1)
@@ -942,7 +942,7 @@ def check_ack(last):
             text = open(p, encoding="utf-8").read()
         except Exception:
             continue
-        m = re.search(r"session=([\w]+)", text) or re.search(r"\bses_[\w]+\b", text)
+        m = re.search(r"session=([\w]+)", text) or re.search(r"(\bses_[\w]+\b)", text)
         sid = m.group(1) if m else None
         fname = os.path.basename(p)
         key = "ack|" + fname
