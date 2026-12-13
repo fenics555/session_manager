@@ -1,7 +1,8 @@
 import json, os, subprocess, sys, shutil, tempfile, time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-WATCH = os.path.join(ROOT, "loop_watch.py")
+CORE = os.path.join(os.path.dirname(ROOT), "core", "loop_watch.py")
+WATCH = CORE
 BASE = tempfile.mkdtemp(prefix="loop_watch_test_")
 
 
