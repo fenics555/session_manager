@@ -12,7 +12,11 @@
   `os.rename` (один том `D:`), `MAX_GENERATIONS=3` → `error/` + `dead_letter.flag` (пауза для владельца).
 - `noga.py` — замер окна Kilo; путь `key_rule` — параметр (`--key-rule`/`SESSION_MANAGER_KEY_RULE`).
 - `launch.bat` — единственный launch-origin (ASCII, скрытный запуск по `Python\SKILL_python_hidden_run.md` §3).
-- `tests\` — канонизация, claim-очередь, shims, паттерны, SKILL_MAP ast.
+- `session_cli.py` — CLI-мост: `status`, `list`, `measure`, `handover`, `ack`, `health`; `--json`, `--processes`, `--paths`.
+- `session_api.py` / `session_api_adapter.py` — файловый API `api\in\*.json` → `api\out\*.json`, `build_api()`.
+- `session_engine.py` — Python-мост и текстовый формат вывода, тот же разбор данных, что CLI/API.
+- `self_diag.py` — самодиагностика: lock-owner, `pid_alive`, целостность реестра, пороги `90/95`, `kilo.exe`, зависшие/мёртвые задачи, доступность путей.
+- `tests\` — канонизация, claim-очередь, shims, паттерны, SKILL_MAP ast, мосты и self-diag.
 
 ## Этап 3 (12.12.2026)
 - `core\guards.py` `step_rate` — калибровка: окно 20 шагов (`STEP_WINDOW`) + отсечение
@@ -37,4 +41,4 @@
 `python -X utf8 tests\test_key_rule.py` · `test_claim_queue.py` · `test_shims.py` · `test_patterns.py` ·
 `test_guards.py` · `test_guard_wiring.py` (wiring `once -> inbox_<ses_>.md`) · `test_autohandover.py`
 (готовая пара + generation>3, dry-run в `PROBA\`) · `test_sessions_route.py` ·
-`check_skillmap_ast.py core\loop_watch.py`
+`test_session_bridges.py` · `check_skillmap_ast.py core\loop_watch.py`

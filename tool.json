@@ -7,8 +7,10 @@
   "needs_creo": false,
   "class": "Г",
   "readme": "README.md",
-  "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--dry-run] [--stall] [--spike]"],
-  "commands": ["once", "autohandover", "dry-run", "stall", "spike"],
+  "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--dry-run] [--stall] [--spike]",
+          "python -X utf8 session_cli.py <status|list|measure|handover|ack|health> [--json]"],
+  "commands": ["once", "autohandover", "dry-run", "stall", "spike",
+               "status", "list", "measure", "handover", "ack", "health", "schema", "ping"],
   "inputs": [
     {"name": "key_rule", "type": "path", "default": "config\\key_rule.json", "desc": "дом канонизации и bands(limit) (ге262144: 90/95)"},
     {"name": "registry", "type": "path", "default": "D:\\AI\\log\\urn\\cline\\sessions_registry.json", "desc": "реестр, моно-писатель — этот инструмент"},
