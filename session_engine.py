@@ -81,7 +81,12 @@ def measure(params=None, paths=None, runner=None):
     if runner:
         return runner(sid, params, paths)
     try:
-        return noga.measure(sid, paths.get("key_rule"), paths.get("registry"), paths.get("db"))
+        return noga.measure(sid, paths.get("key_rule"), paths.get("registry"), paths.get("db"), hint=params.get("hint"))
+    except TypeError:
+        try:
+            return noga.measure(sid, paths.get("key_rule"), paths.get("registry"), paths.get("db"))
+        except Exception as exc:
+            return {"ok": False, "session_id": sid, "error": str(exc)}
     except Exception as exc:
         return {"ok": False, "session_id": sid, "error": str(exc)}
 

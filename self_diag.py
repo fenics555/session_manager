@@ -152,8 +152,9 @@ def health(paths=None, processes=None):
     reg = read_json(paths.get("registry"), {})
     kr = read_json(paths.get("key_rule"), {})
     canon = kr.get("canonicalization") or kr or {}
-    fields = canon.get("fields") or kr.get("fields") or []
-    statuses = canon.get("statuses") or kr.get("statuses") or []
+    regcfg = kr.get("registry") or {}
+    fields = canon.get("fields") or regcfg.get("fields") or kr.get("fields") or []
+    statuses = regcfg.get("entry_status_values") or canon.get("statuses") or regcfg.get("statuses") or kr.get("statuses") or []
     entries = reg.get("entries") or []
     bad = []
     if reg.get("writer") != "loop_watch (mono-writer)":
@@ -170,7 +171,7 @@ def health(paths=None, processes=None):
 
     bands = kr.get("bands") or {}
     ge = bands.get("ge_262144") or {}
-    add("thresholds", ge.get("downshift") == 90 and ge.get("stop") == 95, {"ge_262144": ge})
+    add("thresholds", ge.get("downshift") == 82 and ge.get("stop") == 90, {"ge_262144": ge})
 
     cfg = read_json(paths.get("autohandover"), {})
     exe = cfg.get("cli") or ""

@@ -104,11 +104,12 @@ class AgentApi:
             except OSError:
                 continue
             try:
-                cmd = json.load(open(busy, encoding="utf-8"))
+                with open(busy, encoding="utf-8") as fh:
+                    cmd = json.load(fh)
             except Exception as exc:
                 self._answer(name, {"ok": False, "cmd": None, "error": "json: %s" % exc})
                 try:
-                    os.rename(busy, src + ".bad")
+                    os.replace(busy, src + ".bad")
                 except OSError:
                     pass
                 continue

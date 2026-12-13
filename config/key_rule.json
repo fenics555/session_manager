@@ -63,8 +63,8 @@
     },
     "ge_262144": {
       "green_max": 45,
-      "downshift": 90,
-      "stop": 95
+      "downshift": 82,
+      "stop": 90
     },
     "counter_fallback": {
       "attention": 40,

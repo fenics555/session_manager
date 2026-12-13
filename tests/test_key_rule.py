@@ -33,7 +33,7 @@ print("bands ge_262144:", json.dumps(b2, ensure_ascii=False))
 if b1 != {"green_max": 45, "downshift": 70, "stop": 80}:
     print("FAIL bands le_131072")
     fails += 1
-if b2 != {"green_max": 45, "downshift": 90, "stop": 95}:
+if b2 != {"green_max": 45, "downshift": 82, "stop": 90}:
     print("FAIL bands ge_262144")
     fails += 1
 

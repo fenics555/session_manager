@@ -540,9 +540,15 @@ def journal_read():
 
 def journal_add(key):
     logj = journal_read()
+    if key in logj:
+        return logj
     logj[key] = time.strftime("%Y-%m-%d %H:%M:%S")
     try:
-        json.dump(logj, open(HANDOVER_LOG, "w", encoding="utf-8"))
+        os.makedirs(os.path.dirname(HANDOVER_LOG), exist_ok=True)
+        tmp = HANDOVER_LOG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(logj, f, ensure_ascii=False)
+        os.replace(tmp, HANDOVER_LOG)
     except Exception:
         pass
     return logj
@@ -815,22 +821,70 @@ def acquire_lock():
     26.11.2026: осиротевший замок (PID переиспользован чужим процессом) теперь снимается."""
     if NO_LOCK:
         return True
-    try:
-        with open(LOCK, encoding="utf-8") as f:
-            pid = int(json.load(f).get("pid", 0))
-        if pid and pid != os.getpid() and pid_alive(pid) and pid_is_loop_watch(pid):
-            print("loop_watch already running: PID", pid, "- exit (lock:", LOCK + ")")
+
+    def read_pid():
+        try:
+            with open(LOCK, encoding="utf-8") as f:
+                return int(json.load(f).get("pid", 0))
+        except Exception:
+            return 0
+
+    def is_taken(pid):
+        if pid == os.getpid():
             return False
-        elif pid and pid != os.getpid() and pid_alive(pid):
-            print("stale lock: PID", pid, "is not loop_watch (PID reused) - taking over")
-    except Exception:
-        pass
+        if pid and pid_alive(pid) and pid_is_loop_watch(pid):
+            print("loop_watch already running: PID", pid, "- exit (lock:", LOCK + ")")
+            return True
+        return False
+
     try:
-        os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+        fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        pass
+    except Exception:
+        return False
+    else:
+        try:
+            os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+            os.write(fd, json.dumps({"pid": os.getpid(), "started": time.strftime("%Y-%m-%d %H:%M:%S")}, ensure_ascii=False).encode("utf-8"))
+        finally:
+            os.close(fd)
+        return True
+
+    pid = read_pid()
+    if is_taken(pid):
+        return False
+    pid = read_pid()
+    if is_taken(pid):
+        return False
+
+    try:
+        marker = LOCK + ".takeover"
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        try:
+            os.write(fd, str(os.getpid()).encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        return False
+
+    pid = read_pid()
+    if is_taken(pid):
+        try:
+            os.remove(marker)
+        except Exception:
+            pass
+        return False
+
+    try:
+        os.remove(LOCK)
         with open(LOCK, "w", encoding="utf-8") as f:
             json.dump({"pid": os.getpid(), "started": time.strftime("%Y-%m-%d %H:%M:%S")}, f, ensure_ascii=False)
-    except Exception:
-        pass
+    finally:
+        try:
+            os.remove(marker)
+        except Exception:
+            pass
     return True
 
 
@@ -1105,11 +1159,13 @@ def once(state, key, sig, line, sid=None):
 
 def step_series(con, sid, n=guards.STEP_WINDOW):
     out = []
-    for raw in con.execute("SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT ?",
-                           (sid, n)).fetchall():
+    for raw in con.execute("SELECT data FROM part WHERE session_id=? ORDER BY rowid DESC LIMIT ?",
+                            (sid, n)).fetchall():
         try:
             d = json.loads(raw[0] if isinstance(raw[0], str) else raw[0].decode("utf-8", "replace"))
         except Exception:
+            continue
+        if d.get("type") != "step-finish":
             continue
         tk = d.get("tokens") or {}
         if tk:
@@ -1118,11 +1174,11 @@ def step_series(con, sid, n=guards.STEP_WINDOW):
 
 
 def last_text_age(con, sid):
-    for raw in con.execute("SELECT data, time_created FROM part WHERE session_id=? AND json_extract(data,'$.type')='text' ORDER BY time_created DESC LIMIT 1",
-                           (sid,)).fetchall():
+    for raw in con.execute("SELECT data, time_created FROM part WHERE session_id=? ORDER BY rowid DESC LIMIT ?",
+                            (sid, guards.STEP_WINDOW)).fetchall():
         try:
             d = json.loads(raw[0] if isinstance(raw[0], str) else raw[0].decode("utf-8", "replace"))
-            if not (d.get("text") or "").strip():
+            if d.get("type") != "text" or not (d.get("text") or "").strip():
                 continue
             return max(0.0, (time.time() * 1000 - int(raw[1])) / 1000.0)
         except Exception:

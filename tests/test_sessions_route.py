@@ -81,13 +81,13 @@ else:
         print("FAIL: цвета полоски", colors)
         fails += 1
     else:
-        print("OK   green/yellow(90)/red(95) из key_rule.json")
+        print("OK   green/yellow(82)/red(90) из key_rule.json")
     th = h.body.get("thresholds") or {}
-    if th.get("downshift") != 90 or th.get("stop") != 95:
+    if th.get("downshift") != 82 or th.get("stop") != 90:
         print("FAIL: пороги не из key_rule.json:", th)
         fails += 1
     else:
-        print("OK   пороги взяты из key_rule.json (90/95)")
+        print("OK   пороги взяты из key_rule.json (82/90)")
     if (h.body["items"][0].get("steps_to_downshift") != 3 or h.body["items"][0].get("protection") != "forecast"):
         print("FAIL: прогноз/защита не в ответе:", h.body["items"][0])
         fails += 1
