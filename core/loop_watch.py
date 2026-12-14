@@ -554,6 +554,10 @@ def journal_add(key):
     return logj
 
 
+def journal_key(sid, estafeta_file, gen):
+    return "%s:%s:gen%d" % (sid, os.path.basename(estafeta_file), int(gen))
+
+
 def except_log(where, e):
     # Живой тест 12.12.2026: молчаливый except pass = потерянная причина отказа.
     tb = traceback.format_exc()
@@ -603,37 +607,42 @@ def cli_open(c, prompt, title, dry=None):
     if dry:
         return "cli-dry-run"
     ws = c.get("workspace") or r"D:\AI"
+    # 14.12.2026 (visible_console): видимое окно поколения — CREATE_NEW_CONSOLE, без DEVNULL.
+    kw = {"creationflags": getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if c.get("visible_console") else CREATE}
     try:
-        subprocess.Popen([exe, "run", prompt, "--dir", ws, "--title", title, "--auto"], creationflags=CREATE)
+        subprocess.Popen([exe, "run", prompt, "--dir", ws, "--title", title, "--auto"], **kw)
         return "cli-opened"
     except Exception as e:  # noqa: BLE001
         return "error: %s" % e
 
 
-def launch_handover(key, prompt, pfile, dry=None, conf=None):
+def launch_handover(sid, prompt, pfile, dry=None, conf=None):
     # Этап 3 (12.12.2026): готовая пара = ESTAFETA_<ТЕМА>.md с точным session= + ACK-задача в
     # claim_queue. Дедуп по журналу урны ДО всего; generation <= 3, иначе dead-letter + пауза.
+    # 14.12.2026: журнал строит ключ <ses_>:<basename(estafeta_file)>:gen<N>, чтобы одно окно
+    # могло штатно передавать новые эстафеты без ложного блокирования по одному <ses_>.
     c = conf or handover_conf()
-    task = cq.peek(key)
+    task = cq.peek(sid)
     if task is None:
         try:
-            cq.put({"task_id": key, "session": key, "prompt": prompt, "file": pfile})
+            cq.put({"task_id": sid, "session": sid, "prompt": prompt, "file": pfile})
         except FileExistsError:
             return None
-        task = cq.peek(key)
-    gen = task.get("generation", 1)
+        task = cq.peek(sid)
+    gen = int(task.get("generation", 1) or 1)
+    jkey = journal_key(sid, pfile, gen)
     limit = int(c.get("max_generations") or cq.MAX_GENERATIONS)
     logj = journal_read()
-    if key in logj:
+    if jkey in logj:
         return None  # дедуп ДО claim: уже запускали — не повторяем (защита от цикла)
     if task.get("_state") != "incoming":
         return None  # пара уже разобрана (processing/archive)
-    claimed = cq.claim(key, limit)
+    claimed = cq.claim(sid, limit)
     if claimed is None:
-        inbox_write("[ЭСТАФЕТА] key: %s — лимит поколений %d, dead-letter, пауза для владельца\n" % (key, limit), key)
+        inbox_write("[ЭСТАФЕТА] key: %s — лимит поколений %d, dead-letter, пауза для владельца\n" % (jkey, limit), sid)
         return None
-    uri = build_uri(c, key)
-    inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), key)
+    uri = build_uri(c, sid)
+    inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), sid)
     res = cli_open(c, prompt, os.path.basename(pfile), dry) or uri_open(uri, dry)
     if res not in ("dry-run", "cli-dry-run") and not res.endswith("opened"):
         exe, ws = find_launcher()
@@ -644,10 +653,10 @@ def launch_handover(key, prompt, pfile, dry=None, conf=None):
         except Exception as e:
             res = "error: %s" % e
         if not res.endswith("opened"):
-            inbox_write("[ЭСТАФЕТА] key: %s — URI не открыт: %s\n" % (key, res), key)
+            inbox_write("[ЭСТАФЕТА] key: %s — URI не открыт: %s\n" % (jkey, res), sid)
             cq.bump(claimed)
             return None
-    journal_add(key)
+    journal_add(jkey)
     cq.archive(claimed)
     return uri
 

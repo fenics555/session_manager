@@ -4,5 +4,6 @@
   "max_generations": 3,
   "workspace": "D:\\AI",
   "cli": "D:\\AI\\vscode_ext\\kilocode.kilo-code-7.8.40-win32-x64\\bin\\kilo.exe",
+  "visible_console": true,
   "uri_template": "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"
 }

@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 
 TEST_DIR = r"D:\AI\PROBA\sm_autohandover_test"
@@ -47,11 +48,29 @@ if got != [uri]:
     fails += 1
 else:
     print("OK   cli dry-run (Popen не вызывается) -> URI:", uri)
+expected_key = "ses_testpair:ESTAFETA_TEST.md:gen1"
+if sorted(lw.journal_read()) != [expected_key]:
+    print("FAIL: журнал должен использовать composite-ключ:", sorted(lw.journal_read()))
+    fails += 1
+else:
+    print("OK   journal key: <ses_>:<basename(estafeta_file)>:gen<N>")
 if lw.scan_ready_pairs(dry=True, conf=CONF_CLI, estafeta_dir=lw.HANDOVER_DIR) != []:
     print("FAIL: дедуп по журналу не сработал (риск бесконечного цикла)")
     fails += 1
 else:
-    print("OK   дедуп: второй прогон того же ключа не запускает")
+    print("OK   дедуп: второй прогон того же composite-ключа не запускает")
+
+new_est = os.path.join(lw.HANDOVER_DIR, "ESTAFETA_TEST2.md")
+open(new_est, "w", encoding="utf-8").write("session=ses_testpair\n")
+cq.put({"task_id": "ses_testpair", "session": "ses_testpair", "file": new_est})
+got_new = lw.scan_ready_pairs(dry=True, conf=CONF_CLI, estafeta_dir=lw.HANDOVER_DIR)
+expected_new = sorted([expected_key, "ses_testpair:ESTAFETA_TEST2.md:gen1"])
+if got_new != [uri] or sorted(lw.journal_read()) != expected_new:
+    print("FAIL: новая эстафета того же окна не прошла composite-дедуп:", got_new, sorted(lw.journal_read()))
+    fails += 1
+else:
+    print("OK   новая эстафета того же окна запускается, старый composite-ключ остаётся:")
+    print("     ", sorted(lw.journal_read()))
 
 task = cq.peek("ses_testpair")
 if not task or task.get("generation", 1) > CONF["max_generations"]:
@@ -81,6 +100,31 @@ if "dead-letter" not in after[len(before):]:
     fails += 1
 else:
     print("OK   пауза записана в персональный inbox")
+
+orig_popen = lw.subprocess.Popen
+captured = []
+lw.subprocess.Popen = lambda *a, **k: captured.append((a, k))
+CONF_VIS = dict(CONF_CLI)
+CONF_VIS["visible_console"] = True
+res_vis = lw.cli_open(CONF_VIS, "t", "ESTAFETA_TEST.md")
+res_hid = lw.cli_open(dict(CONF_CLI), "t", "ESTAFETA_TEST.md")
+lw.subprocess.Popen = orig_popen
+if res_vis != "cli-opened" or len(captured) < 1:
+    print("FAIL: visible_console должен давать Popen")
+    fails += 1
+elif captured[0][1].get("creationflags") != subprocess.CREATE_NEW_CONSOLE:
+    print("FAIL: visible_console -> CREATE_NEW_CONSOLE, получено:", captured[0][1].get("creationflags"))
+    fails += 1
+elif captured[0][1].get("stdout") is subprocess.DEVNULL or captured[0][1].get("stderr") is subprocess.DEVNULL:
+    print("FAIL: DEVNULL запрещён при видимом окне")
+    fails += 1
+else:
+    print("OK   visible_console -> CREATE_NEW_CONSOLE, stdout/stderr не DEVNULL")
+if len(captured) < 2 or captured[1][1].get("creationflags") != lw.CREATE:
+    print("FAIL: без visible_console остаётся скрытый флаг CREATE")
+    fails += 1
+else:
+    print("OK   без visible_console -> фолбэк на скрытый флаг")
 
 print("провалов:", fails)
 sys.exit(1 if fails else 0)
