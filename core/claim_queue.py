@@ -29,20 +29,6 @@ def claim(task_id, max_gen=None):
         task = json.load(open(src, encoding="utf-8"))
     except Exception:
         return None
-    if task.get("generation", 1) > limit:
-        dst = os.path.join(_dir("error"), task_id + ".json")
-        try:
-            os.rename(src, dst)
-        except OSError:
-            return None  # проигравший в гонке за dead-letter
-        flag = os.path.join(ROOT, "dead_letter.flag")
-        try:
-            fd = os.open(flag, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-        except OSError:
-            pass
-        return None
-    dst = os.path.join(_dir("processing"), task_id + ".json")
     lock = os.path.join(_dir("processing"), task_id + ".lock")
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -50,10 +36,25 @@ def claim(task_id, max_gen=None):
     except OSError:
         return None
     try:
-        os.rename(src, dst)
-        won = dst
-    except OSError:
-        won = None
+        if task.get("generation", 1) > limit:
+            try:
+                os.replace(src, os.path.join(_dir("error"), task_id + ".json"))
+            except OSError:
+                won = None
+            flag = os.path.join(ROOT, "dead_letter.flag")
+            try:
+                fd = os.open(flag, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+            except OSError:
+                pass
+            won = None
+        else:
+            dst = os.path.join(_dir("processing"), task_id + ".json")
+            try:
+                os.replace(src, dst)
+                won = dst
+            except OSError:
+                won = None
     finally:
         try:
             os.remove(lock)
@@ -79,7 +80,7 @@ def peek(task_id):
 def archive(task_path):
     dst = os.path.join(_dir("archive"), os.path.basename(task_path))
     try:
-        os.rename(task_path, dst)
+        os.replace(task_path, dst)
         return dst
     except OSError:
         return None

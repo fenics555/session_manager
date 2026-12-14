@@ -126,5 +126,98 @@ if len(captured) < 2 or captured[1][1].get("creationflags") != lw.CREATE:
 else:
     print("OK   без visible_console -> фолбэк на скрытый флаг")
 
+gui_calls = []
+orig_windows = lw._code_windows
+orig_foreground = lw._foreground
+orig_combo = lw._combo
+orig_type = lw._type
+orig_tap = lw._tap
+orig_popen = lw.subprocess.Popen
+orig_gui_open = lw.gui_open
+
+
+class FakeProc:
+    def wait(self, timeout=None):
+        return 0
+
+
+state = {"n": 0}
+
+
+def fake_windows():
+    state["n"] += 1
+    return set() if state["n"] == 1 else {1234}
+
+
+def fake_popen(*a, **k):
+    gui_calls.append(("popen", list(a)))
+    return FakeProc()
+
+
+lw._code_windows = fake_windows
+lw._foreground = lambda hwnd: gui_calls.append(("foreground", int(hwnd))) or True
+lw._combo = lambda vks, hold=0.05: gui_calls.append(("combo", list(vks))) or True
+lw._type = lambda text, delay=0.04: gui_calls.append(("type", text)) or True
+lw._tap = lambda vk: gui_calls.append(("tap", int(vk))) or True
+lw.subprocess.Popen = fake_popen
+
+GUI_CONF = {"enabled": True, "max_generations": 3, "workspace": "D:\\AI",
+            "mode": "vscode_gui", "code_exe": sys.executable,
+            "palette_command": "Kilo Code: New Task", "gui_settle_sec": 0,
+            "uri_template": "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"}
+if lw.gui_open(GUI_CONF, "t", "ESTAFETA_TEST.md", dry=True) != "gui-dry-run" or gui_calls:
+    print("FAIL: gui dry не должен дёргать окно")
+    fails += 1
+else:
+    print("OK   gui dry-run: Popen не вызывается")
+got = lw.gui_open(GUI_CONF, "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эстафету X и продолжай.", "ESTAFETA_TEST.md")
+seq = [c[0] for c in gui_calls]
+want = ["popen", "foreground", "combo", "type", "tap", "type", "tap"]
+if got != "gui-opened" or seq != want:
+    print("FAIL: gui-последовательность:", got, seq)
+    fails += 1
+else:
+    print("OK   gui-последовательность:", seq)
+args = gui_calls[0][1][0]
+if "--new-window" not in args or "D:\\AI" not in args:
+    print("FAIL: gui не открывает новое окно:", args)
+    fails += 1
+else:
+    print("OK   gui: Code.exe --new-window D:\\AI")
+if gui_calls[1][1] != 1234 or gui_calls[2][1] != [17, 16, 80]:
+    print("FAIL: foreground/палитра не те:", gui_calls[1], gui_calls[2])
+    fails += 1
+else:
+    print("OK   gui: SetForegroundWindow + Ctrl+Shift+P")
+if gui_calls[3][1] != "Kilo Code: New Task" or gui_calls[5][1] != "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эстафету X и продолжай.":
+    print("FAIL: палитра/промпт не те:", gui_calls[3], gui_calls[5])
+    fails += 1
+else:
+    print("OK   gui: палитра Kilo Code: New Task + промпт + Enter")
+
+gui_calls.clear()
+state["n"] = 0
+est3 = os.path.join(lw.HANDOVER_DIR, "ESTAFETA_TEST3.md")
+open(est3, "w", encoding="utf-8").write("session=ses_testpair\n")
+cq.put({"task_id": "ses_testpair", "session": "ses_testpair", "file": est3})
+lw.gui_open = lambda c, prompt, title, dry=None: gui_calls.append(prompt) or "gui-dry-run"
+got3 = lw.scan_ready_pairs(dry=True, conf=GUI_CONF, estafeta_dir=lw.HANDOVER_DIR)
+if got3 != [
+        "vscode://kilocode.kilo-code/open?session=ses_testpair&windowId=_blank"]:
+    print("FAIL: mode vscode_gui не проходит через launch_handover:", got3)
+    fails += 1
+elif gui_calls[0] != "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эстафету %s и продолжай." % est3:
+    print("FAIL: промпт режима vscode_gui собран неверно:", gui_calls[0])
+    fails += 1
+else:
+    print("OK   launch_handover -> vscode_gui, промпт по формату владельца")
+lw.gui_open = orig_gui_open
+lw._code_windows = orig_windows
+lw._foreground = orig_foreground
+lw._combo = orig_combo
+lw._type = orig_type
+lw._tap = orig_tap
+lw.subprocess.Popen = orig_popen
+
 print("провалов:", fails)
 sys.exit(1 if fails else 0)

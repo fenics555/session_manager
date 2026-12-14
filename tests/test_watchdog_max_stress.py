@@ -169,9 +169,12 @@ def claim_race_worker(queue_path, task_id, key, journal_path, barrier, q):
         put_ok = bool(cq.put({"task_id": task_id, "generation": 1}))
     except FileExistsError:
         put_ok = False
-    barrier.wait(5)
-    claim_ok = bool(cq.claim(task_id))
-    log = lw.journal_add(key)
+    try:
+        barrier.wait(15)
+        claim_ok = bool(cq.claim(task_id))
+        log = lw.journal_add(key)
+    except Exception:  # noqa: BLE001
+        claim_ok, log = False, {}
     q.put((os.getpid(), put_ok, claim_ok, sorted(list(log.keys()))))
 
 

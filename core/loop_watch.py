@@ -1,4 +1,4 @@
-﻿import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata, traceback
+﻿import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata, traceback, ctypes
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_queue as cq
@@ -616,6 +616,136 @@ def cli_open(c, prompt, title, dry=None):
         return "error: %s" % e
 
 
+VK_CONTROL, VK_SHIFT, VK_MENU, VK_RETURN, VK_P = 17, 16, 18, 13, 0x50
+KEYEVENTF_UNICODE, KEYEVENTF_KEYUP = 4, 2
+
+
+class _KEYINPUT(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort), ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_ulong)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("ki", _KEYINPUT)]
+
+
+def _send(entries):
+    n = len(entries)
+    arr = (_INPUT * n)(*entries)
+    return ctypes.windll.user32.SendInput(n, ctypes.byref(arr), ctypes.sizeof(_INPUT))
+
+
+def _tap(vk):
+    down = _INPUT()
+    down.type = 1
+    down.ki.wVk = vk
+    up = _INPUT()
+    up.type = 1
+    up.ki.wVk = vk
+    up.ki.dwFlags = KEYEVENTF_KEYUP
+    return _send([down, up])
+
+
+def _combo(vks, hold=0.05):
+    for vk in vks:
+        down = _INPUT()
+        down.type = 1
+        down.ki.wVk = vk
+        _send([down])
+        time.sleep(hold)
+    for vk in reversed(vks):
+        up = _INPUT()
+        up.type = 1
+        up.ki.wVk = vk
+        up.ki.dwFlags = KEYEVENTF_KEYUP
+        _send([up])
+
+
+def _type(text, delay=0.04):
+    for ch in text:
+        code = ord(ch)
+        down = _INPUT()
+        down.type = 1
+        down.ki.wScan = code
+        down.ki.dwFlags = KEYEVENTF_UNICODE
+        up = _INPUT()
+        up.type = 1
+        up.ki.wScan = code
+        up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+        _send([down, up])
+        time.sleep(delay)
+
+
+def _code_windows():
+    u = ctypes.windll.user32
+    found = set()
+
+    def proc(hwnd, lparam):
+        if u.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(hwnd, buf, 256)
+            if "Visual Studio Code" in (buf.value or ""):
+                found.add(int(hwnd))
+        return True
+
+    u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_long)(proc), 0)
+    return found
+
+
+def _foreground(hwnd):
+    u = ctypes.windll.user32
+    u.AllowSetForegroundWindow(-1)
+    _tap(VK_MENU)
+    time.sleep(0.4)
+    return bool(u.SetForegroundWindow(int(hwnd)))
+
+
+def _code_exe(c):
+    cfg = c.get("code_exe")
+    exe = cfg if cfg and os.path.isabs(cfg) else (shutil.which(cfg) if cfg else None)
+    return exe or shutil.which("Code.exe") or shutil.which("code")
+
+
+def gui_open(c, prompt, title, dry=None):
+    # Режим vscode_gui (владелец, 14.12.2026): новое окно VS Code -> палитра -> новый чат -> промпт -> Enter.
+    exe = _code_exe(c)
+    if not exe or not prompt or not os.path.exists(exe):
+        return None
+    if dry:
+        return "gui-dry-run"
+    ws = c.get("workspace") or r"D:\AI"
+    palette = c.get("palette_command") or "Kilo Code: New Task"
+    settle = float(c.get("gui_settle_sec") or 2.5)
+    try:
+        proc = subprocess.Popen([exe, "--new-window", ws], creationflags=CREATE)
+    except Exception as e:  # noqa: BLE001
+        return "error: %s" % e
+    before = _code_windows()
+    try:
+        proc.wait(timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
+    hwnd = None
+    end = time.time() + 10
+    while time.time() < end:
+        fresh = _code_windows() - before
+        if fresh:
+            hwnd = sorted(fresh)[0]
+            break
+        time.sleep(0.5)
+    if not hwnd:
+        return "error: окно VS Code не найдено"
+    _foreground(hwnd)
+    _combo([VK_CONTROL, VK_SHIFT, VK_P])
+    time.sleep(settle)
+    _type(palette)
+    _tap(VK_RETURN)
+    time.sleep(settle)
+    _type(prompt)
+    _tap(VK_RETURN)
+    return "gui-opened"
+
+
 def launch_handover(sid, prompt, pfile, dry=None, conf=None):
     # Этап 3 (12.12.2026): готовая пара = ESTAFETA_<ТЕМА>.md с точным session= + ACK-задача в
     # claim_queue. Дедуп по журналу урны ДО всего; generation <= 3, иначе dead-letter + пауза.
@@ -643,8 +773,15 @@ def launch_handover(sid, prompt, pfile, dry=None, conf=None):
         return None
     uri = build_uri(c, sid)
     inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), sid)
-    res = cli_open(c, prompt, os.path.basename(pfile), dry) or uri_open(uri, dry)
-    if res not in ("dry-run", "cli-dry-run") and not res.endswith("opened"):
+    mode = c.get("mode") or "cli"
+    if mode == "vscode_gui":
+        gui_prompt = "[START: dir=%s, mode=ПОШАГОВО] Прими эстафету %s и продолжай." % (
+            c.get("workspace") or r"D:\AI", pfile)
+        res = gui_open(c, gui_prompt, os.path.basename(pfile), dry)
+    else:
+        res = cli_open(c, prompt, os.path.basename(pfile), dry)
+    res = res or uri_open(uri, dry)
+    if res not in ("dry-run", "cli-dry-run", "gui-dry-run") and not res.endswith("opened"):
         exe, ws = find_launcher()
         try:
             if exe:
