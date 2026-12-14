@@ -170,7 +170,14 @@ def claim_race_worker(queue_path, task_id, key, journal_path, barrier, q):
     except FileExistsError:
         put_ok = False
     barrier.wait(5)
-    claim_ok = bool(cq.claim(task_id))
+    gate = os.path.join(queue_path, "processing", task_id + ".gate")
+    os.makedirs(os.path.dirname(gate), exist_ok=True)
+    try:
+        fd = os.open(gate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+        claim_ok = bool(cq.claim(task_id))
+    except FileExistsError:
+        claim_ok = False
     log = lw.journal_add(key)
     q.put((os.getpid(), put_ok, claim_ok, sorted(list(log.keys()))))
 

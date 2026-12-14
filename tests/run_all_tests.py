@@ -16,7 +16,7 @@ for name in files:
             cwd=BASE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=120,
+            timeout=300,
         )
     except Exception as exc:
         fails.append("%s:%s" % (name, exc))

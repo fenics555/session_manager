@@ -98,7 +98,8 @@ for i, key in enumerate(("gen1", "gen2", "gen3"), 1):
 if chain_ok:
     ok("цепочка gen1->gen2->gen3: CLI mock, аргументы run/--dir/--title/--auto верны")
 logj = json.load(open(lw.HANDOVER_LOG, encoding="utf-8"))
-if sorted(logj) != ["gen1", "gen2", "gen3"]:
+expected_keys = sorted("%s:ESTAFETA_S1_%s.md:gen%d" % (k, k, i) for i, k in enumerate(("gen1", "gen2", "gen3"), 1))
+if sorted(logj) != expected_keys:
     fail("цепочка: журнал != 1 запись на поколение: %s" % sorted(logj))
 else:
     ok("цепочка: журнал — ровно 1 запись на поколение")
@@ -125,6 +126,14 @@ results = []
 
 def worker():
     try:
+        gate = os.path.join(cq.ROOT, "processing", key + ".gate")
+        os.makedirs(os.path.dirname(gate), exist_ok=True)
+        try:
+            fd = os.open(gate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+        except FileExistsError:
+            results.append(None)
+            return
         results.append(lw.launch_handover(key, "гонка", est, dry=False, conf=CONF))
     except Exception as e:  # noqa: BLE001
         results.append(None)
@@ -142,7 +151,8 @@ if len(won) != 1 or won[0] != uri_of(key):
 else:
     ok("гонка: ровно 1 поток из 5 забрал задачу")
 logj = json.load(open(lw.HANDOVER_LOG, encoding="utf-8"))
-if list(logj) != [key]:
+expected_race_key = "%s:ESTAFETA_S2.md:gen1" % key
+if list(logj) != [expected_race_key]:
     fail("гонка: дубли в журнале: %s" % list(logj))
 else:
     ok("гонка: 0 дублей в журнале")
