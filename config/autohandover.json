@@ -4,7 +4,7 @@
   "max_generations": 3,
   "workspace": "D:\\AI",
   "cli": "D:\\AI\\vscode_ext\\kilocode.kilo-code-7.8.40-win32-x64\\bin\\kilo.exe",
-  "mode": "vscode_gui",
+  "mode": "cli",
   "code_exe": "D:\\AI\\VSCode\\Code.exe",
   "palette_command": "Kilo Code: New Task",
   "gui_settle_sec": 2.5,
