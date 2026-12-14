@@ -1,0 +1,247 @@
+"""Circuit Breaker поколений эстафеты (по мотивам frankbria/ralph-claude-code).
+
+Контроль реального прогресса между поколениями:
+  - смена HEAD / рабочего дерева по git status;
+  - продвижение чек-листа эстафеты;
+  - новые строки Evidence.
+Два поколения подряд без прогресса ИЛИ два одинаковых сбоя -> OPEN:
+  dead_letter.flag в корне очереди + запись в breaker_notice.log.
+Состояние: CLOSED -> HALF_OPEN -> OPEN (cooldown -> HALF_OPEN, если задан).
+"""
+
+import ctypes
+import hashlib
+import json
+import os
+import subprocess
+import time
+
+CLOSED = "CLOSED"
+HALF_OPEN = "HALF_OPEN"
+OPEN = "OPEN"
+
+MAX_NO_PROGRESS = int(os.environ.get("SESSION_MANAGER_BREAKER_NO_PROGRESS", "2"))
+MAX_SAME_ERROR = int(os.environ.get("SESSION_MANAGER_BREAKER_SAME_ERROR", "2"))
+COOLDOWN_SEC = int(os.environ.get("SESSION_MANAGER_BREAKER_COOLDOWN", "1800"))
+CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def default_queue_root():
+    return os.environ.get("SESSION_MANAGER_QUEUE") or r"D:\AI\tools\session_manager\queue"
+
+
+def state_path(queue_root=None):
+    return os.path.join(queue_root or default_queue_root(), "breaker.json")
+
+
+def dead_letter_path(queue_root=None):
+    return os.path.join(queue_root or default_queue_root(), "dead_letter.flag")
+
+
+def notice_path(queue_root=None):
+    return os.path.join(queue_root or default_queue_root(), "breaker_notice.log")
+
+
+def blank_state():
+    return {
+        "state": CLOSED,
+        "generation": 0,
+        "no_progress": 0,
+        "same_error": 0,
+        "last_error": None,
+        "last_reason": "",
+        "opened_at": None,
+        "total_opens": 0,
+        "last_progress_generation": 0,
+        "updated_at": "",
+    }
+
+
+def load(path=None):
+    path = path or state_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return blank_state()
+    state = blank_state()
+    state.update(data if isinstance(data, dict) else {})
+    return state
+
+
+def save(state, path=None):
+    path = path or state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+    return path
+
+
+def _now_iso():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _git(repo, args, timeout=10):
+    proc = subprocess.run(
+        ["git", "-C", repo] + list(args),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+        creationflags=CREATE,
+    )
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def git_snapshot(repo):
+    """Снимок состояния git. ok=False -> прогресс по git не определяется."""
+    if not repo or not os.path.isdir(repo):
+        return {"ok": False, "error": "no repo", "at": _now_iso()}
+    try:
+        sha = _git(repo, ["rev-parse", "HEAD"]).strip()
+        status = _git(repo, ["status", "--porcelain=v1"]).strip()
+        return {
+            "ok": True,
+            "sha": sha or None,
+            "dirty": bool(status),
+            "status_hash": hashlib.sha1(status.encode("utf-8")).hexdigest(),
+            "at": _now_iso(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc), "at": _now_iso()}
+
+
+def git_progressed(before, after):
+    if not (isinstance(before, dict) and isinstance(after, dict)):
+        return False
+    if not before.get("ok") or not after.get("ok"):
+        return False
+    if before.get("sha") != after.get("sha"):
+        return True
+    return before.get("status_hash") != after.get("status_hash")
+
+
+def observe(before_git, after_git, before_unchecked, after_unchecked, evidence_added=False):
+    """Есть ли реальный прогресс за поколение (любой из независимых признаков)."""
+    if git_progressed(before_git, after_git):
+        return True
+    try:
+        if int(after_unchecked) < int(before_unchecked):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return bool(evidence_added)
+
+
+def gate(state, queue_root=None, now=None):
+    """Перед запуском поколения: OPEN + истёк cooldown -> HALF_OPEN (одна проба)."""
+    if state.get("state") != OPEN:
+        return state, False
+    if COOLDOWN_SEC <= 0:
+        return state, True
+    opened = state.get("opened_at")
+    if not opened:
+        return state, True
+    try:
+        opened_ts = time.mktime(time.strptime(opened, "%Y-%m-%d %H:%M:%S"))
+    except Exception:  # noqa: BLE001
+        return state, True
+    now_ts = now if now is not None else time.time()
+    if now_ts - opened_ts < COOLDOWN_SEC:
+        return state, True
+    state = dict(state)
+    state["state"] = HALF_OPEN
+    state["last_reason"] = "cooldown expired, half-open probe"
+    state["opened_at"] = None
+    state["updated_at"] = _now_iso()
+    return state, False
+
+
+def update(state, generation, progressed, error_signature=None, completed=False):
+    """Вернуть (new_state, decision): decision = {halt, progress, state, reason}."""
+    state = dict(state)
+    state["generation"] = int(generation)
+    state["updated_at"] = _now_iso()
+
+    if completed:
+        state.update({"state": CLOSED, "no_progress": 0, "same_error": 0,
+                      "last_error": None, "last_reason": "completed", "opened_at": None})
+        state["last_progress_generation"] = int(generation)
+        return state, {"halt": False, "progress": True, "state": CLOSED, "reason": "completed"}
+
+    if error_signature:
+        if state.get("last_error") == error_signature:
+            state["same_error"] = int(state.get("same_error") or 0) + 1
+        else:
+            state["same_error"] = 1
+        state["last_error"] = error_signature
+    else:
+        state["same_error"] = 0
+        state["last_error"] = None
+
+    if progressed:
+        state["no_progress"] = 0
+        state["last_progress_generation"] = int(generation)
+        if state.get("state") in (HALF_OPEN, OPEN):
+            state["state"] = CLOSED
+            state["last_reason"] = "progress detected, circuit recovered"
+        elif not state.get("last_reason") or state.get("state") == CLOSED:
+            state["last_reason"] = "progress"
+    else:
+        state["no_progress"] = int(state.get("no_progress") or 0) + 1
+        if state.get("state") == CLOSED:
+            state["state"] = HALF_OPEN
+            state["last_reason"] = "no progress, monitoring"
+
+    halt = False
+    reason = state.get("last_reason") or ""
+    if int(state.get("no_progress") or 0) >= MAX_NO_PROGRESS:
+        halt = True
+        reason = "no progress in %d consecutive generations" % state["no_progress"]
+    elif int(state.get("same_error") or 0) >= MAX_SAME_ERROR:
+        halt = True
+        reason = "same error in %d consecutive generations: %s" % (
+            state["same_error"], state.get("last_error") or "?")
+
+    if halt:
+        if state.get("state") != OPEN:
+            state["total_opens"] = int(state.get("total_opens") or 0) + 1
+        state["state"] = OPEN
+        state["opened_at"] = state.get("opened_at") or _now_iso()
+        state["last_reason"] = reason
+
+    return state, {"halt": halt, "progress": bool(progressed), "state": state["state"], "reason": reason}
+
+
+def reset(state=None):
+    state = dict(state or blank_state())
+    state.update({"state": CLOSED, "no_progress": 0, "same_error": 0, "last_error": None,
+                  "last_reason": "manual reset", "opened_at": None, "updated_at": _now_iso()})
+    return state
+
+
+def write_pause(reason, note=None, queue_root=None, generation=None):
+    """Пауза для владельца: dead_letter.flag + строка в breaker_notice.log."""
+    root = queue_root or default_queue_root()
+    os.makedirs(root, exist_ok=True)
+    flag = dead_letter_path(root)
+    try:
+        with open(flag, "a", encoding="utf-8"):
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+    line = "[BREAKER] %s | generation=%s | %s%s\n" % (
+        _now_iso(), generation if generation is not None else "-", reason, (" | " + note) if note else "")
+    try:
+        with open(notice_path(root), "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception:  # noqa: BLE001
+        pass
+    return flag
+
+
+def status_line(state):
+    return "breaker=%s gen=%s no_progress=%s same_error=%s reason=%s" % (
+        state.get("state"), state.get("generation"), state.get("no_progress"),
+        state.get("same_error"), state.get("last_reason") or "-")

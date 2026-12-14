@@ -1,0 +1,266 @@
+"""Автономный внешний цикл эстафеты поверх `kilo.exe run --auto`.
+
+Один шаг = один свежий процесс Kilo (новый контекст). Состояние между ногами —
+только файл эстафеты (`packet.py`): чек-лист, Evidence, Dead-ends.
+Защита — `breaker.py` (2 поколения без прогресса / 2 одинаковых сбоя -> пауза).
+Контроль окна — `noga.py` (если удалось однозначно определить сессию).
+
+CLI:
+  python core\\ralph_runner.py --estafeta D:\\AI\\ЭСТАФЕТЫ\\ESTAFETA_X.md [--max-legs 10]
+      [--dry-run] [--json] [--session ses_...] [--disable-window-stop]
+
+Коды выхода: 0 — чек-лист закрыт, 2 — остановка без завершения (лимит/окно/формат),
+3 — circuit breaker OPEN (пауза), 4 — ошибка конфигурации/файла.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PARENT = os.path.dirname(HERE)
+for _p in (HERE, PARENT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import breaker  # noqa: E402
+import packet as packet_mod  # noqa: E402
+
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+MAX_PROMPT_CHARS = 12000
+
+
+def default_config():
+    path = os.path.join(PARENT, "config", "autohandover.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def measure_window(session_id=None):
+    """Мягкая интеграция с noga: NO_MEASURE не блокирует цикл."""
+    try:
+        import noga  # noqa: F401
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "status": "NO_MEASURE", "error": str(exc)}
+    try:
+        return noga.measure(session_id or None, src="argv" if session_id else "registry")
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "status": "NO_MEASURE", "error": str(exc)}
+
+
+def _short(lines, limit=6, width=300):
+    out = []
+    for line in (lines or [])[:limit]:
+        text = str(line).strip()
+        if len(text) > width:
+            text = text[:width] + "…"
+        out.append("- " + text)
+    return "\n".join(out) if out else "- (нет)"
+
+
+def build_prompt(pkt, step, estafeta_path, workspace, leg, finalize=False):
+    if finalize:
+        step_text = ("Чек-лист закрыт. Перепроверь Evidence и, если всё действительно готово, "
+                     "выведи ровно %s" % packet_mod.MARKER)
+    else:
+        step_text = step
+    prompt = "\n".join([
+        "[START: dir=%s, mode=АВТОНОМНО] Эстафета: %s, шаг %d." % (workspace, os.path.basename(estafeta_path), leg),
+        "Цель: %s" % (pkt.get("goal") or "-"),
+        "Твой единственный шаг: %s" % (step_text or "-"),
+        "",
+        "Evidence — перезапусти/проверь и покажи фактический вывод:",
+        _short(pkt.get("evidence")),
+        "",
+        "Dead-ends — НЕ повторяй:",
+        _short(pkt.get("dead_ends")),
+        "",
+        "Правила шага:",
+        "1) обнови файл эстафеты: отметь выполненный пункт как [x];",
+        "2) допиши в Evidence только проверенные факты (file:line, вывод команд);",
+        "3) при провале добавь строку в Dead-ends с причиной;",
+        "4) обнови «Следующие шаги», если они изменились.",
+        "Если в чек-листе не осталось пунктов [ ] — выведи ровно: %s" % packet_mod.MARKER,
+        "Работай только в %s. Диск Z: не трогай." % workspace,
+    ])
+    return prompt[:MAX_PROMPT_CHARS]
+
+
+def build_command(cfg, prompt, title, workspace):
+    cli = cfg.get("cli") or ""
+    return [cli, "run", prompt, "--dir", workspace, "--title", title, "--auto"]
+
+
+def run_leg(cmd, workspace, timeout_sec, visible=True):
+    flags = CREATE_NEW_CONSOLE if visible else CREATE_NO_WINDOW
+    started = time.time()
+    proc = subprocess.Popen(cmd, cwd=workspace, creationflags=flags)
+    try:
+        code = proc.wait(timeout=timeout_sec)
+        timed_out = False
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=CREATE_NO_WINDOW, timeout=20)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+        code = None
+    return {"pid": proc.pid, "code": code, "timeout": timed_out,
+            "seconds": round(time.time() - started, 1)}
+
+
+def _read_packet(path):
+    with open(path, encoding="utf-8") as f:
+        return packet_mod.parse(f.read())
+
+
+def _summary(**kw):
+    base = {"runner": "ralph_runner", "estafeta": None, "legs": [], "breaker": None,
+            "exit_code": 0, "reason": ""}
+    base.update(kw)
+    return base
+
+
+def _emit(summary, as_json):
+    if as_json:
+        print(json.dumps(summary, ensure_ascii=False))
+    else:
+        print("ralph_runner: exit=%s reason=%s legs=%d" % (
+            summary["exit_code"], summary["reason"], len(summary["legs"])))
+        if summary.get("breaker"):
+            print("  " + breaker.status_line(summary["breaker"]))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Ralph loop over kilo.exe run --auto")
+    ap.add_argument("--estafeta", required=True)
+    ap.add_argument("--workspace", default=None)
+    ap.add_argument("--max-legs", type=int, default=10)
+    ap.add_argument("--timeout-sec", type=int, default=1800)
+    ap.add_argument("--session", default=None)
+    ap.add_argument("--queue-root", default=None)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--hidden", action="store_true")
+    ap.add_argument("--disable-window-stop", action="store_true")
+    args = ap.parse_args(argv)
+
+    cfg = default_config()
+    workspace = args.workspace or cfg.get("workspace") or r"D:\AI"
+    queue_root = args.queue_root or cfg.get("queue_root") or breaker.default_queue_root()
+    estafeta = os.path.abspath(args.estafeta)
+    if not os.path.isfile(estafeta):
+        _emit(_summary(estafeta=estafeta, exit_code=4, reason="estafeta not found"), args.json)
+        return 4
+
+    pkt = _read_packet(estafeta)
+    state = breaker.load(os.path.join(queue_root, "breaker.json"))
+    state, halted = breaker.gate(state, queue_root)
+    if halted:
+        breaker.write_pause("circuit open before run: %s" % state.get("last_reason"),
+                            queue_root=queue_root, generation=state.get("generation"))
+        _emit(_summary(estafeta=estafeta, breaker=state, exit_code=3,
+                       reason="circuit open: %s" % state.get("last_reason")), args.json)
+        return 3
+
+    if packet_mod.is_complete(pkt):
+        state, decision = breaker.update(state, state.get("generation") or 0, True, completed=True)
+        breaker.save(state, os.path.join(queue_root, "breaker.json"))
+        _emit(_summary(estafeta=estafeta, breaker=state, exit_code=0, reason="already complete"), args.json)
+        return 0
+
+    summary = _summary(estafeta=estafeta)
+    code = 2
+    finalize_used = False
+    for leg in range(1, max(1, args.max_legs) + 1):
+        before_pkt = _read_packet(estafeta)
+        _, before_unchecked = packet_mod.counts(before_pkt)
+        finalize = before_unchecked == 0 and not before_pkt.get("marker")
+        if finalize and finalize_used:
+            summary["reason"] = "checklist done but marker missing"
+            code = 2
+            break
+        step = packet_mod.next_step(before_pkt)
+        if not step and not finalize:
+            summary["reason"] = "no checklist items"
+            code = 2
+            break
+        prompt = build_prompt(before_pkt, step, estafeta, workspace, leg, finalize=finalize)
+        cmd = build_command(cfg, prompt, "ralph-%s-leg%d" % (before_pkt.get("instance") or "estafeta", leg), workspace)
+        entry = {"leg": leg, "step": step, "finalize": finalize,
+                 "prompt_preview": prompt[:500],
+                 "command": [cmd[0], "run", "<prompt>"] + cmd[3:]}
+        if args.dry_run:
+            summary["legs"].append(entry)
+            summary["reason"] = "dry-run"
+            summary["exit_code"] = 0
+            summary["breaker"] = state
+            _emit(summary, args.json)
+            return 0
+
+        before_git = breaker.git_snapshot(workspace)
+        result = run_leg(cmd, workspace, args.timeout_sec, visible=not args.hidden)
+        after_pkt = _read_packet(estafeta)
+        after_git = breaker.git_snapshot(workspace)
+        _, after_unchecked = packet_mod.counts(after_pkt)
+        evidence_added = len(after_pkt.get("evidence") or []) > len(before_pkt.get("evidence") or [])
+        progressed = breaker.observe(before_git, after_git, before_unchecked, after_unchecked, evidence_added)
+        error_sig = None if result["code"] == 0 else ("timeout" if result["timeout"] else "exit:%s" % result["code"])
+        state, decision = breaker.update(state, leg, progressed, error_sig)
+        breaker.save(state, os.path.join(queue_root, "breaker.json"))
+        entry.update({"pid": result["pid"], "code": result["code"], "timeout": result["timeout"],
+                      "seconds": result["seconds"], "progress": progressed,
+                      "unchecked_before": before_unchecked, "unchecked_after": after_unchecked,
+                      "evidence_added": evidence_added, "breaker": state.get("state")})
+        summary["legs"].append(entry)
+        finalize_used = finalize_used or finalize
+
+        if decision["halt"]:
+            breaker.write_pause(decision["reason"], queue_root=queue_root, generation=leg,
+                                note="estafeta=%s" % os.path.basename(estafeta))
+            summary.update({"breaker": state, "exit_code": 3,
+                            "reason": "breaker OPEN: %s" % decision["reason"]})
+            code = 3
+            break
+
+        if packet_mod.is_complete(after_pkt):
+            code = 0
+            summary["reason"] = "complete"
+            break
+
+        if not args.disable_window_stop:
+            measured = measure_window(args.session)
+            entry["window"] = {k: measured.get(k) for k in ("ok", "status", "pct", "den", "src")}
+            if measured.get("ok") and measured.get("pct") is not None:
+                band = measured.get("band") or {}
+                stop = band.get("stop")
+                if stop is not None and measured["pct"] > stop:
+                    breaker.write_pause("window %s%% > stop %s%%" % (measured["pct"], stop),
+                                        queue_root=queue_root, generation=leg,
+                                        note="estafeta=%s" % os.path.basename(estafeta))
+                    summary.update({"breaker": state, "exit_code": 2,
+                                    "reason": "window %s%% > stop %s%%" % (measured["pct"], stop)})
+                    code = 2
+                    break
+
+    if not summary.get("reason"):
+        summary["reason"] = "max legs reached without completion"
+        code = 2
+
+    summary["breaker"] = state
+    summary["exit_code"] = code
+    _emit(summary, args.json)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

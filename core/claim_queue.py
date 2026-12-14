@@ -1,8 +1,95 @@
+import ctypes
 import json
 import os
+import threading
+import time
 
 MAX_GENERATIONS = 3
+LOCK_STALE_SEC = 30
+PROCESS_QUERY_LIMITED = 0x1000
 ROOT = os.environ.get("SESSION_MANAGER_QUEUE") or r"D:\AI\tools\session_manager\queue"
+
+
+def _pid_alive(pid):
+    if not pid:
+        return False
+    if int(pid) == os.getpid():
+        return True
+    try:
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED, False, int(pid))
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        ok = k32.GetExitCodeProcess(handle, ctypes.byref(code))
+        k32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    except Exception:  # noqa: BLE001
+        return True  # не смогли проверить — считаем живым, lock не трогаем
+
+
+def _lock_stale(path):
+    # Отсутствующий lock — не повод удалять: его уже снял владелец (гонка O_EXCL).
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    age = time.time() - st.st_mtime
+    pid = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            pid = int(data.get("pid") or 0)
+    except Exception:  # noqa: BLE001
+        pass
+    if pid is not None and pid > 0 and not _pid_alive(pid):
+        return True
+    return age > LOCK_STALE_SEC
+
+
+def _acquire_lock(path):
+    """Создать lock и вернуть ownership-token (None — не удалось)."""
+    token = "%d:%d:%d" % (os.getpid(), time.time_ns(), threading.get_ident())
+    for attempt in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "ts": time.time(), "token": token}, f)
+            return token
+        except OSError:
+            if attempt == 0 and _lock_stale(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                continue
+            return None
+    return None
+
+
+def _release_lock(path, token):
+    """Снять только СВОЙ lock (чужой не трогаем: иначе каскад удалений)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or data.get("token") != token:
+            return False
+    except FileNotFoundError:
+        return False
+    except Exception:  # noqa: BLE001
+        return False
+    for _ in range(5):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            time.sleep(0.01)  # Windows: читатель ещё держит handle
+    return False
 
 
 def _dir(name):
@@ -30,10 +117,8 @@ def claim(task_id, max_gen=None):
     except Exception:
         return None
     lock = os.path.join(_dir("processing"), task_id + ".lock")
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.close(fd)
-    except OSError:
+    token = _acquire_lock(lock)
+    if token is None:
         return None
     try:
         if task.get("generation", 1) > limit:
@@ -56,10 +141,7 @@ def claim(task_id, max_gen=None):
             except OSError:
                 won = None
     finally:
-        try:
-            os.remove(lock)
-        except OSError:
-            pass
+        _release_lock(lock, token)
     return won
 
 

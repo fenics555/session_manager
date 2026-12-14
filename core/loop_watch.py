@@ -514,14 +514,28 @@ def find_launcher():
             return f, ws
     return None, ws
 
-def estafeta_prompt():
-    for p in glob.glob(os.path.join(HANDOVER_DIR, "ESTAFETA_*.md")):
+def estafeta_prompt(sid=None):
+    # 15.12.2026 (Вариант C): жёсткая привязка к session=<ses_>, без слепого первого glob.
+    # Нет sid — файл не выбираем (авто-запуск невозможен без точной пары).
+    for p in sorted(glob.glob(os.path.join(HANDOVER_DIR, "ESTAFETA_*.md"))):
         try:
-            for ln in open(p, encoding="utf-8"):
-                if ln.startswith("АВТОСТАРТ:"):
-                    return p, ln.split(":", 1)[1].strip()
-        except Exception:
+            text = open(p, encoding="utf-8").read()
+        except Exception:  # noqa: BLE001
             continue
+        m = re.search(r"session=(ses_[\w]+)", text)
+        if not m:
+            continue
+        fsid = m.group(1)
+        if sid and fsid != sid:
+            continue
+        claim = cq.peek(fsid)
+        if claim is not None:
+            want = str(claim.get("file") or "").strip()
+            if want and os.path.basename(want) != os.path.basename(p):
+                continue  # квитанция привязана к другому файлу — пара не эта
+        for ln in text.splitlines():
+            if ln.startswith("АВТОСТАРТ:"):
+                return p, ln.split(":", 1)[1].strip()
     return None, None
 
 def handover_conf():
@@ -1515,7 +1529,7 @@ def kilo_pass(last):
             reg[sid]["zone"] = zone
             once(state, "root|" + sid, pct, "[ОКНО %d%% | Задача: %s | dir: %s | %s]" % (pct, title or sid, directory, zone), sid)
             if zone == "СТОП" and handover_enabled() and upd >= now - ACTIVE_SEC * 1000:
-                pfile, prompt = estafeta_prompt()
+                pfile, prompt = estafeta_prompt(sid)
                 if prompt:
                     launch_handover(sid, prompt, pfile)
         last["registry"] = reg

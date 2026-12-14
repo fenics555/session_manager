@@ -3,7 +3,7 @@
 Ссылки на закон (не пересказ): `.clinerules` §КРАСНЫЕ ЛИНИИ, §5; профильные скиллы —
 `CORE\SKILL_core_watchdog_inbox.md`, `IDE\SKILL_ide_noga_health.md`, `IDE\SKILL_ide_window_measure.md`,
 `IDE\SKILL_ide_handover.md`. Паспорт: `tool.json`. Дом чисел окон: `config\key_rule.json`
-(ge_262144: downshift 90 / стоп 95 — утверждено владельцем 12.12.2026).
+(ge_262144: downshift 82 / стоп 90 — единственный дом чисел `config\key_rule.json`).
 
 ## Состав
 - `core\loop_watch.py` — сторож (монописатель реестра; lock вне каталога — `log\urn\cline`;
@@ -15,6 +15,12 @@
 - `session_cli.py` — CLI-мост: `status`, `list`, `measure`, `handover`, `ack`, `health`; `--json`, `--processes`, `--paths`.
 - `session_api.py` / `session_api_adapter.py` — файловый API `api\in\*.json` → `api\out\*.json`, `build_api()`.
 - `session_engine.py` — Python-мост и текстовый формат вывода, тот же разбор данных, что CLI/API.
+- `core\breaker.py` — Circuit Breaker поколений: реальный прогресс (git/чек-лист/Evidence),
+  2 поколения без прогресса или 2 одинаковых сбоя → `dead_letter.flag` + `breaker_notice.log`.
+- `core\packet.py` — структурированный пакет передачи: `[ ] Чек-лист`, Evidence, Dead-ends,
+  Next, Pointers, стоп-маркер `<promise>COMPLETE</promise>` (parse/render/validate).
+- `core\ralph_runner.py` — автономный внешний цикл `kilo.exe run --auto`: свежий процесс на шаг,
+  интеграция с `breaker.py` и `noga.py` (`--dry-run` без запуска LLM).
 - `self_diag.py` — самодиагностика: lock-owner, `pid_alive`, целостность реестра, пороги `90/95`, `kilo.exe`, зависшие/мёртвые задачи, доступность путей.
 - `tests\` — канонизация, claim-очередь, shims, паттерны, SKILL_MAP ast, мосты и self-diag.
 
@@ -27,9 +33,10 @@
   `session=<ses_>` + ACK-задача в `claim_queue`; запуск нового чистого окна по URI cold-start
   (`uri_template` в `config\autohandover.json`, `windowId=_blank` — проба `D:\AI\PROBA\`);
   дедуп по журналу урны ДО claim, `generation <= 3`, иначе `error/` + `dead_letter.flag` (пауза).
-  `enabled` по-прежнему выключен — включается только словом владельца.
+  `enabled` включён владельцем, `mode` — `cli` (`kilo.exe run --auto`); GUI-впрыск
+  (`vscode_gui`) остаётся только ручным опциональным режимом.
 - Дашборд витрины (порт 8765): маршрут `/api/sessions` (`tools\agent\web\routes_sessions.py`,
-  только чтение реестра) + виджет «Живые окна» (полоска зелёная / жёлтая 90% / красная 95%,
+  только чтение реестра) + виджет «Живые окна» (полоска зелёная / жёлтая 82% / красная 90%,
   прогноз ходов, статус защиты). Пороги — из `config\key_rule.json`, в UI не дублируются.
 
 ## Переходники (страховка, снимаются после подтверждения)
@@ -40,5 +47,6 @@
 ## Запуск тестов
 `python -X utf8 tests\test_key_rule.py` · `test_claim_queue.py` · `test_shims.py` · `test_patterns.py` ·
 `test_guards.py` · `test_guard_wiring.py` (wiring `once -> inbox_<ses_>.md`) · `test_autohandover.py`
-(готовая пара + generation>3, dry-run в `PROBA\`) · `test_sessions_route.py` ·
+(готовая пара + generation>3, dry-run в `PROBA\`) · `test_breaker.py` · `test_packet.py` ·
+`test_ralph_runner.py` · `test_claim_stale_lock.py` · `test_sessions_route.py` ·
 `test_session_bridges.py` · `check_skillmap_ast.py core\loop_watch.py`
