@@ -228,7 +228,7 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
                 d = json.loads(rows[0][0] if isinstance(rows[0][0], str) else rows[0][0].decode("utf-8", "replace"))
                 tk = d.get("tokens") or {}
                 used = int(tk.get("input") or 0)
-                used += int((d.get("cache") or {}).get("read") or 0)
+                used += int((tk.get("cache") or {}).get("read") or 0)
                 den = int((d.get("limit") or {}).get("context") or 262144)
                 dtk = d.get("tokens") or {}
                 for raw in con.execute(
