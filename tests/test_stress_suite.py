@@ -126,14 +126,6 @@ results = []
 
 def worker():
     try:
-        gate = os.path.join(cq.ROOT, "processing", key + ".gate")
-        os.makedirs(os.path.dirname(gate), exist_ok=True)
-        try:
-            fd = os.open(gate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-        except FileExistsError:
-            results.append(None)
-            return
         results.append(lw.launch_handover(key, "гонка", est, dry=False, conf=CONF))
     except Exception as e:  # noqa: BLE001
         results.append(None)

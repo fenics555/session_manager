@@ -153,8 +153,10 @@ def file_api_stress():
     din = os.path.join(API1, "in")
     def writer(chunk):
         for n, body, kind, marker in chunk:
-            with open(os.path.join(din, n), "w", encoding="utf-8") as fh:
+            tmp = os.path.join(din, n + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write("{" if body is None else json.dumps(body, ensure_ascii=False))
+            os.replace(tmp, os.path.join(din, n))
     chunks = [plan[i::6] for i in range(6)]
     threads = [threading.Thread(target=writer, args=(c,)) for c in chunks]
     for t in threads:

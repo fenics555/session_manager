@@ -100,8 +100,17 @@ class AgentApi:
             src = os.path.join(self.din, name)
             busy = os.path.join(self.din, name + ".busy")
             try:
-                os.rename(src, busy)
+                fd = os.open(busy, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
             except OSError:
+                continue
+            try:
+                os.replace(src, busy)
+            except OSError:
+                try:
+                    os.remove(busy)
+                except OSError:
+                    pass
                 continue
             try:
                 with open(busy, encoding="utf-8") as fh:

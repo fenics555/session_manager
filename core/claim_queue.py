@@ -43,11 +43,23 @@ def claim(task_id, max_gen=None):
             pass
         return None
     dst = os.path.join(_dir("processing"), task_id + ".json")
+    lock = os.path.join(_dir("processing"), task_id + ".lock")
     try:
-        os.rename(src, dst)
-        return dst
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
     except OSError:
         return None
+    try:
+        os.rename(src, dst)
+        won = dst
+    except OSError:
+        won = None
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+    return won
 
 
 def peek(task_id):
