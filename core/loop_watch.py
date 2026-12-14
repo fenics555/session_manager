@@ -917,8 +917,12 @@ def scan_ready_pairs(dry=None, conf=None, estafeta_dir=None):
         if not m:
             continue
         sid = m.group(1)
-        if cq.peek(sid) is None:
+        claim = cq.peek(sid)
+        if claim is None:
             continue  # ACK в claim_queue нет — пара не готова
+        want = str(claim.get("file") or "").strip()
+        if want and os.path.basename(want) != os.path.basename(p):
+            continue  # квитанция привязана к другому файлу эстафеты — пара не эта
         uri = launch_handover(sid, first_prompt_of(text), p, dry=dry, conf=c)
         if uri:
             launched.append(uri)
@@ -1268,6 +1272,10 @@ def check_ack(last):
         m = re.search(r"session=([\w]+)", text) or re.search(r"(\bses_[\w]+\b)", text)
         sid = m.group(1) if m else None
         fname = os.path.basename(p)
+        claim = cq.peek(sid) if sid else None
+        want = str((claim or {}).get("file") or "").strip()
+        if want and os.path.basename(want) != fname:
+            continue  # квитанция относится к другому файлу — не путаем файлы эстафет
         key = "ack|" + fname
         sig = "KEY_ABSENT" if not sid else "session=" + sid
         if state.get(key) == sig:

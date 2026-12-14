@@ -79,7 +79,8 @@ if not task or task.get("generation", 1) > CONF["max_generations"]:
 else:
     print("OK   generation в пределах лимита:", task.get("generation", 1))
 
-cq.put({"task_id": "ses_gen4", "session": "ses_gen4", "file": est, "generation": 4})
+cq.put({"task_id": "ses_gen4", "session": "ses_gen4",
+        "file": os.path.join(lw.HANDOVER_DIR, "ESTAFETA_GEN.md"), "generation": 4})
 open(os.path.join(lw.HANDOVER_DIR, "ESTAFETA_GEN.md"), "w", encoding="utf-8").write(
     "session=ses_gen4\n")
 before = open(lw.INBOX, encoding="utf-8").read()
