@@ -616,7 +616,8 @@ def cli_open(c, prompt, title, dry=None):
         return "error: %s" % e
 
 
-VK_CONTROL, VK_SHIFT, VK_MENU, VK_RETURN, VK_P = 17, 16, 18, 13, 0x50
+VK_CONTROL, VK_SHIFT, VK_MENU, VK_RETURN, VK_P, VK_V = 17, 16, 18, 13, 0x50, 0x56
+CF_UNICODETEXT, GMEM_MOVEABLE, PROCESS_QUERY_LIMITED, TOKEN_QUERY, TOKEN_ELEVATION = 13, 2, 0x1000, 8, 20
 KEYEVENTF_UNICODE, KEYEVENTF_KEYUP = 4, 2
 
 
@@ -676,6 +677,88 @@ def _type(text, delay=0.04):
         time.sleep(delay)
 
 
+def _clipboard_text(text):
+    # 14.12.2026 (владелец): длинный текст — вставкой через буфер обмена, не посимвольным SendInput.
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    u32.OpenClipboard.restype = ctypes.c_bool
+    u32.EmptyClipboard.restype = ctypes.c_bool
+    u32.SetClipboardData.restype = ctypes.c_void_p
+    k32.GlobalAlloc.restype = ctypes.c_void_p
+    k32.GlobalLock.restype = ctypes.c_void_p
+    if not u32.OpenClipboard(None):
+        return False
+    try:
+        u32.EmptyClipboard()
+        data = text.encode("utf-16-le") + b"\x00\x00"
+        h = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not h:
+            return False
+        p = k32.GlobalLock(h)
+        if not p:
+            return False
+        ctypes.memmove(p, data, len(data))
+        k32.GlobalUnlock(h)
+        return bool(u32.SetClipboardData(CF_UNICODETEXT, h))
+    finally:
+        u32.CloseClipboard()
+
+
+def _is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _pid_of(hwnd):
+    pid = ctypes.c_uint32(0)
+    ctypes.windll.user32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
+    return int(pid.value)
+
+
+def _window_elevated(pid):
+    k32, adv = ctypes.windll.kernel32, ctypes.windll.advapi32
+    h = k32.OpenProcess(PROCESS_QUERY_LIMITED, False, int(pid))
+    if not h:
+        return None
+    try:
+        tok = ctypes.c_void_p()
+        if not adv.OpenProcessToken(int(h), TOKEN_QUERY, ctypes.byref(tok)):
+            return True  # токен чужого elevated-процесса не открывается — это и есть UIPI-блок
+        info = ctypes.c_uint32(0)
+        size = ctypes.c_uint32(4)
+        if adv.GetTokenInformation(int(tok), TOKEN_ELEVATION, ctypes.byref(info), 4, ctypes.byref(size)):
+            return bool(info.value)
+        return None
+    finally:
+        k32.CloseHandle(int(h))
+
+
+def _uipi_blocked(titles):
+    if _is_admin():
+        return False
+    for hwnd, title in titles.items():
+        if "[Администратор]" in (title or "") or _window_elevated(_pid_of(hwnd)):
+            return True
+    return False
+
+
+def _code_window_titles():
+    u = ctypes.windll.user32
+    out = {}
+
+    def proc(hwnd, lparam):
+        if u.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(hwnd, buf, 256)
+            if "Visual Studio Code" in (buf.value or ""):
+                out[int(hwnd)] = buf.value
+        return True
+
+    u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_long)(proc), 0)
+    return out
+
+
 def _code_windows():
     u = ctypes.windll.user32
     found = set()
@@ -707,7 +790,10 @@ def _code_exe(c):
 
 
 def gui_open(c, prompt, title, dry=None):
-    # Режим vscode_gui (владелец, 14.12.2026): новое окно VS Code -> палитра -> новый чат -> промпт -> Enter.
+    # Режим vscode_gui (владелец, 14.12.2026): окно VS Code -> палитра -> новый чат -> вставка -> Enter.
+    # Правка 14.12.2026: длинный текст — вставкой через буфер обмена (Ctrl+V); если --new-window не даёт
+    # второе окно (single-instance elevated), активируется существующее окно, иначе честная ошибка
+    # UIPI_ELEVATED_BLOCKED — и launch_handover уходит в рабочий cli_open.
     exe = _code_exe(c)
     if not exe or not prompt or not os.path.exists(exe):
         return None
@@ -716,34 +802,48 @@ def gui_open(c, prompt, title, dry=None):
     ws = c.get("workspace") or r"D:\AI"
     palette = c.get("palette_command") or "Kilo Code: New Task"
     settle = float(c.get("gui_settle_sec") or 2.5)
+    wait = float(c.get("gui_window_timeout") or 10)
+    paste = c.get("gui_paste", True)
     try:
         proc = subprocess.Popen([exe, "--new-window", ws], creationflags=CREATE)
     except Exception as e:  # noqa: BLE001
         return "error: %s" % e
     before = _code_windows()
     try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=wait)
     except Exception:  # noqa: BLE001
         pass
-    hwnd = None
-    end = time.time() + 10
+    hwnd, new_window = None, False
+    end = time.time() + wait
     while time.time() < end:
         fresh = _code_windows() - before
         if fresh:
-            hwnd = sorted(fresh)[0]
+            hwnd, new_window = sorted(fresh)[0], True
             break
         time.sleep(0.5)
     if not hwnd:
-        return "error: окно VS Code не найдено"
-    _foreground(hwnd)
+        existing = _code_window_titles()
+        if not existing:
+            return "error: окно VS Code не найдено"
+        if _uipi_blocked(existing):
+            return "UIPI_ELEVATED_BLOCKED"
+        hwnd = sorted(existing)[0]
+    if not _foreground(hwnd):
+        return "error: окно VS Code не активировано"
     _combo([VK_CONTROL, VK_SHIFT, VK_P])
     time.sleep(settle)
-    _type(palette)
+    if paste and _clipboard_text(palette):
+        _combo([VK_CONTROL, VK_V])
+    else:
+        _type(palette)
     _tap(VK_RETURN)
     time.sleep(settle)
-    _type(prompt)
+    if paste and _clipboard_text(prompt):
+        _combo([VK_CONTROL, VK_V])
+    else:
+        _type(prompt)
     _tap(VK_RETURN)
-    return "gui-opened"
+    return "gui-opened" if new_window else "gui-opened-existing"
 
 
 def launch_handover(sid, prompt, pfile, dry=None, conf=None):
@@ -778,6 +878,11 @@ def launch_handover(sid, prompt, pfile, dry=None, conf=None):
         gui_prompt = "[START: dir=%s, mode=ПОШАГОВО] Прими эстафету %s и продолжай." % (
             c.get("workspace") or r"D:\AI", pfile)
         res = gui_open(c, gui_prompt, os.path.basename(pfile), dry)
+        # 14.12.2026 (владелец): причину отказа — честно в inbox_<ses_>.md; эстафета не теряется:
+        # фолбэк — проверенный cli_open (kilo.exe run --auto, CREATE_NEW_CONSOLE), и только затем URI.
+        if res and res != "gui-dry-run" and not res.endswith("opened"):
+            inbox_write("[ЭСТАФЕТА] key: %s — gui_open: %s → фолбэк cli_open\n" % (jkey, res), sid)
+            res = cli_open(c, gui_prompt, os.path.basename(pfile), dry) or res
     else:
         res = cli_open(c, prompt, os.path.basename(pfile), dry)
     res = res or uri_open(uri, dry)

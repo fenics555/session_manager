@@ -127,11 +127,17 @@ else:
     print("OK   без visible_console -> фолбэк на скрытый флаг")
 
 gui_calls = []
+clip_calls = []
+cli_calls = []
 orig_windows = lw._code_windows
 orig_foreground = lw._foreground
 orig_combo = lw._combo
 orig_type = lw._type
 orig_tap = lw._tap
+orig_clip = lw._clipboard_text
+orig_titles = lw._code_window_titles
+orig_uipi = lw._uipi_blocked
+orig_cli_open = lw.cli_open
 orig_popen = lw.subprocess.Popen
 orig_gui_open = lw.gui_open
 
@@ -141,12 +147,14 @@ class FakeProc:
         return 0
 
 
-state = {"n": 0}
+state = {"n": 0, "fresh": True}
 
 
 def fake_windows():
     state["n"] += 1
-    return set() if state["n"] == 1 else {1234}
+    if state["n"] == 1:
+        return set()
+    return {1234} if state["fresh"] else set()
 
 
 def fake_popen(*a, **k):
@@ -159,11 +167,16 @@ lw._foreground = lambda hwnd: gui_calls.append(("foreground", int(hwnd))) or Tru
 lw._combo = lambda vks, hold=0.05: gui_calls.append(("combo", list(vks))) or True
 lw._type = lambda text, delay=0.04: gui_calls.append(("type", text)) or True
 lw._tap = lambda vk: gui_calls.append(("tap", int(vk))) or True
+lw._clipboard_text = lambda text: clip_calls.append(text) or True
+lw._code_window_titles = lambda: {2222: "AI [Администратор] - Visual Studio Code"}
+lw._uipi_blocked = lambda titles: False
 lw.subprocess.Popen = fake_popen
 
 GUI_CONF = {"enabled": True, "max_generations": 3, "workspace": "D:\\AI",
             "mode": "vscode_gui", "code_exe": sys.executable,
+            "cli": r"D:\AI\vscode_ext\kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe",
             "palette_command": "Kilo Code: New Task", "gui_settle_sec": 0,
+            "gui_window_timeout": 0.2,
             "uri_template": "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"}
 if lw.gui_open(GUI_CONF, "t", "ESTAFETA_TEST.md", dry=True) != "gui-dry-run" or gui_calls:
     print("FAIL: gui dry не должен дёргать окно")
@@ -172,7 +185,7 @@ else:
     print("OK   gui dry-run: Popen не вызывается")
 got = lw.gui_open(GUI_CONF, "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эстафету X и продолжай.", "ESTAFETA_TEST.md")
 seq = [c[0] for c in gui_calls]
-want = ["popen", "foreground", "combo", "type", "tap", "type", "tap"]
+want = ["popen", "foreground", "combo", "combo", "tap", "combo", "tap"]
 if got != "gui-opened" or seq != want:
     print("FAIL: gui-последовательность:", got, seq)
     fails += 1
@@ -189,11 +202,43 @@ if gui_calls[1][1] != 1234 or gui_calls[2][1] != [17, 16, 80]:
     fails += 1
 else:
     print("OK   gui: SetForegroundWindow + Ctrl+Shift+P")
-if gui_calls[3][1] != "Kilo Code: New Task" or gui_calls[5][1] != "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эстафету X и продолжай.":
-    print("FAIL: палитра/промпт не те:", gui_calls[3], gui_calls[5])
+if clip_calls != ["Kilo Code: New Task", "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эстафету X и продолжай."]:
+    print("FAIL: вставка через буфер обмена не та:", clip_calls)
+    fails += 1
+elif [c[1] for c in gui_calls if c[0] == "combo"][1:] != [[17, 86], [17, 86]]:
+    print("FAIL: Ctrl+V не вызывается:", [c[1] for c in gui_calls if c[0] == "combo"])
     fails += 1
 else:
-    print("OK   gui: палитра Kilo Code: New Task + промпт + Enter")
+    print("OK   gui: палитра + промпт вставкой Ctrl+V, Enter")
+
+gui_calls.clear()
+clip_calls.clear()
+state["n"] = 0
+state["fresh"] = False
+got = lw.gui_open(GUI_CONF, "prompt-existing", "ESTAFETA_TEST.md")
+if got != "gui-opened-existing":
+    print("FAIL: single-instance: существующее окно не активировано:", got)
+    fails += 1
+elif [c[1] for c in gui_calls if c[0] == "foreground"] != [2222]:
+    print("FAIL: single-instance: активировано не то окно:", gui_calls)
+    fails += 1
+else:
+    print("OK   single-instance: активировано существующее окно 2222")
+
+gui_calls.clear()
+state["n"] = 0
+lw._uipi_blocked = lambda titles: True
+got = lw.gui_open(GUI_CONF, "prompt-uipi", "ESTAFETA_TEST.md")
+if got != "UIPI_ELEVATED_BLOCKED" or any(c[0] == "foreground" for c in gui_calls):
+    print("FAIL: UIPI: честная ошибка не возвращена:", got, gui_calls)
+    fails += 1
+else:
+    print("OK   UIPI_ELEVATED_BLOCKED — мгновенный уход в cli_open")
+
+gui_calls.clear()
+state["n"] = 0
+state["fresh"] = True
+lw._uipi_blocked = orig_uipi
 
 gui_calls.clear()
 state["n"] = 0
@@ -211,12 +256,36 @@ elif gui_calls[0] != "[START: dir=D:\\AI, mode=ПОШАГОВО] Прими эс
     fails += 1
 else:
     print("OK   launch_handover -> vscode_gui, промпт по формату владельца")
+
+cli_calls.clear()
+est4 = os.path.join(lw.HANDOVER_DIR, "ESTAFETA_TEST4.md")
+open(est4, "w", encoding="utf-8").write("session=ses_testfall\n")
+cq.put({"task_id": "ses_testfall", "session": "ses_testfall", "file": est4})
+lw.gui_open = lambda c, prompt, title, dry=None: "UIPI_ELEVATED_BLOCKED"
+lw.cli_open = lambda c, prompt, title, dry=None: cli_calls.append((prompt, dry)) or "cli-opened"
+uri4 = "vscode://kilocode.kilo-code/open?session=ses_testfall&windowId=_blank"
+got4 = lw.scan_ready_pairs(conf=GUI_CONF, estafeta_dir=lw.HANDOVER_DIR)
+if got4 != [uri4] or not cli_calls:
+    print("FAIL: фолбэк cli_open не спас эстафету:", got4, cli_calls)
+    fails += 1
+else:
+    body = open(os.path.join(lw.INBOX_DIR, "inbox_ses_testfall.md"), encoding="utf-8").read()
+    if "UIPI_ELEVATED_BLOCKED" not in body or "фолбэк cli_open" not in body:
+        print("FAIL: причина отказа gui_open не записана в inbox:", body)
+        fails += 1
+    else:
+        print("OK   gui_open-отказ: причина в inbox_<ses_>.md + фолбэк cli_open")
+
 lw.gui_open = orig_gui_open
+lw.cli_open = orig_cli_open
 lw._code_windows = orig_windows
 lw._foreground = orig_foreground
 lw._combo = orig_combo
 lw._type = orig_type
 lw._tap = orig_tap
+lw._clipboard_text = orig_clip
+lw._code_window_titles = orig_titles
+lw._uipi_blocked = orig_uipi
 lw.subprocess.Popen = orig_popen
 
 print("провалов:", fails)
