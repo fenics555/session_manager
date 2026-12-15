@@ -28,6 +28,7 @@ for _p in (HERE, PARENT):
 
 import breaker  # noqa: E402
 import packet as packet_mod  # noqa: E402
+import providers  # noqa: E402
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
@@ -108,7 +109,11 @@ def build_prompt(pkt, step, estafeta_path, workspace, leg):
     return prompt[:MAX_PROMPT_CHARS]
 
 
-def build_command(cfg, prompt, title, workspace):
+def build_command(cfg, prompt, title, workspace, provider=None):
+    if provider is not None:
+        cmd = provider.launch_command(prompt, title=title, workspace=workspace)
+        if cmd:
+            return cmd
     cli = cfg.get("cli") or ""
     return [cli, "run", prompt, "--dir", workspace, "--title", title, "--auto"]
 
@@ -140,7 +145,7 @@ def _read_packet(path):
 
 def _summary(**kw):
     base = {"runner": "ralph_runner", "estafeta": None, "legs": [], "breaker": None,
-            "exit_code": 0, "reason": ""}
+            "exit_code": 0, "reason": "", "provider": None}
     base.update(kw)
     return base
 
@@ -168,9 +173,11 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--hidden", action="store_true")
     ap.add_argument("--disable-window-stop", action="store_true")
+    ap.add_argument("--provider", default=None)
     args = ap.parse_args(argv)
 
     cfg = default_config()
+    provider = providers.get_provider(name=args.provider, cfg=cfg)
     workspace = args.workspace or cfg.get("workspace") or r"D:\AI"
     queue_root = args.queue_root or cfg.get("queue_root") or breaker.default_queue_root()
     estafeta = os.path.abspath(args.estafeta)
@@ -210,7 +217,7 @@ def main(argv=None):
             code = 2
             break
         prompt = build_prompt(before_pkt, step, estafeta, workspace, leg)
-        cmd = build_command(cfg, prompt, "ralph-%s-leg%d" % (before_pkt.get("instance") or "estafeta", leg), workspace)
+        cmd = build_command(cfg, prompt, "ralph-%s-leg%d" % (before_pkt.get("instance") or "estafeta", leg), workspace, provider=provider)
         entry = {"leg": leg, "step": step,
                  "prompt_preview": prompt[:500],
                  "command": [cmd[0], "run", "<prompt>"] + cmd[3:]}

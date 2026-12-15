@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -11,6 +12,9 @@ if CORE not in sys.path:
 import self_diag
 import noga
 import claim_queue as cq
+import guards
+import packet as packet_mod
+import breaker
 
 VERSION = "V1"
 
@@ -188,6 +192,134 @@ def ack(params=None, paths=None):
     task["_path"] = archive
     return {"ok": True, "state": "archive", "path": archive, "task": task}
 
+def enrich_measure(result, paths=None):
+    if not isinstance(result, dict):
+        return result
+    kr = self_diag.read_json((paths or default_paths()).get("key_rule"), {})
+    bands = kr.get("bands") or {}
+    band = result.get("band") or {}
+    if not band and result.get("den"):
+        den = int(result.get("den") or 0)
+        band = bands.get("ge_262144") if den >= 262144 else bands.get("le_131072")
+    pct = float(result.get("pct") or 0)
+    result.setdefault("zone", guards.zone(pct, band))
+    forecast = result.get("forecast") or {}
+    result.setdefault("steps_left", forecast.get("steps_to_stop"))
+    result.setdefault("provider", result.get("provider") or "auto")
+    return result
+
+
+def handover_emit(params=None, paths=None):
+    params = params or {}
+    paths = paths or default_paths()
+    kr = self_diag.read_json(paths.get("key_rule"), {})
+    estafeta_dir = paths.get("estafeta_dir") or r"D:\AI\ЭСТАФЕТЫ"
+    title = params.get("title") or ""
+    goal = params.get("goal") or params.get("note") or ""
+    steps = params.get("steps")
+    if isinstance(steps, str):
+        steps = [s.strip() for s in steps.split(";") if s.strip()]
+    steps = list(steps or [])
+    mode = params.get("mode") or "ПОШАГОВО"
+    session = params.get("session") or params.get("session_id") or os.environ.get("SESSION_ID")
+    path = params.get("path")
+    if not path:
+        if not title:
+            return {"ok": False, "error": "нет title или path"}
+        _, canon, _ = noga._canonical_hint(title, kr)
+        path = os.path.join(estafeta_dir, "ESTAFETA_%s.md" % (canon or "без-названия"))
+    path = os.path.abspath(path)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    except OSError:
+        pass
+    if os.path.exists(path):
+        pkt = packet_mod.load(path)
+        for key, text in (params.get("sections") or {}).items():
+            if not packet_mod.set_section_text(pkt, key, text):
+                packet_mod.add_line(pkt, key, text)
+        for step in steps:
+            packet_mod.add_line(pkt, "plan", "[ ] %s" % step)
+    else:
+        pkt = packet_mod.new_packet(title or goal or "эстафета", goal, steps, session=session, mode=mode)
+        for key, text in (params.get("sections") or {}).items():
+            packet_mod.set_section_text(pkt, key, text)
+    missing = packet_mod.validate(pkt)
+    saved = packet_mod.save(path, pkt)
+    task_id = params.get("task_id") or params.get("id") or noga._canonical_hint(title or goal, kr)[1] or "handover_emit"
+    incoming = os.path.join(paths["queue"], "incoming")
+    os.makedirs(incoming, exist_ok=True)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    task = {
+        "task_id": task_id,
+        "session_id": session,
+        "path": saved,
+        "generation": int(params.get("generation") or 1),
+        "status": "new",
+        "ack": True,
+        "acked_at": now,
+        "note": params.get("note") or "",
+        "source": "handover_emit",
+        "created_at": now,
+    }
+    tpath = os.path.join(incoming, task_id + ".json")
+    try:
+        fd = os.open(tpath, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(task, f, ensure_ascii=False)
+    except FileExistsError:
+        existing = self_diag.read_json(tpath, {})
+        existing["ack"] = True
+        existing["acked_at"] = now
+        _write_json(tpath, existing)
+        task = existing
+    checked, unchecked = packet_mod.counts(pkt)
+    return {"ok": not missing, "estafeta": saved, "sections": 11, "missing": missing,
+            "checked": checked, "unchecked": unchecked, "task_id": task_id,
+            "ack": {"state": "incoming", "path": tpath, "task": task}}
+
+
+def ralph_trigger(params=None, paths=None, runner=None):
+    params = params or {}
+    paths = paths or default_paths()
+    estafeta = params.get("path") or params.get("estafeta")
+    if not estafeta:
+        return {"ok": False, "error": "нет path (PLAN_*.md / ESTAFETA_*.md)"}
+    estafeta = os.path.abspath(estafeta)
+    if not os.path.isfile(estafeta):
+        return {"ok": False, "error": "файл не найден: %s" % estafeta}
+    queue_root = paths.get("queue")
+    state, halted = breaker.gate(breaker.load(breaker.state_path(queue_root)), queue_root)
+    if halted and not params.get("force"):
+        return {"ok": False, "state": state.get("state"), "error": "circuit open: %s" % state.get("last_reason")}
+    cmd = [sys.executable, "-X", "utf8", os.path.join(HERE, "core", "ralph_runner.py"),
+           "--estafeta", estafeta, "--max-legs", str(int(params.get("max_legs") or 10))]
+    if params.get("hidden", True):
+        cmd.append("--hidden")
+    if runner:
+        return {"ok": True, "cmd": cmd, "state": state.get("state"), "dry_run": True, "estafeta": estafeta}
+    create = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.Popen(cmd, cwd=HERE, creationflags=create)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "cmd": cmd, "error": str(exc)}
+    return {"ok": True, "pid": proc.pid, "cmd": cmd, "state": state.get("state"), "estafeta": estafeta}
+
+
+def breaker_check(params=None, paths=None):
+    params = params or {}
+    paths = paths or default_paths()
+    queue_root = paths.get("queue")
+    state, _ = breaker.gate(breaker.load(breaker.state_path(queue_root)), queue_root)
+    return {"ok": True, "state": state.get("state"), "generation": state.get("generation"),
+            "no_progress": state.get("no_progress"), "same_error": state.get("same_error"),
+            "last_error": state.get("last_error"), "last_reason": state.get("last_reason"),
+            "cooldown_sec": breaker.COOLDOWN_SEC, "opened_at": state.get("opened_at"),
+            "queue": noga._queue_counts(queue_root),
+            "notice": os.path.exists(breaker.notice_path(queue_root)),
+            "line": breaker.status_line(state)}
+
+
 def call(cmd, params=None, paths=None, runner=None):
     cmd = str(cmd or "").lower()
     if cmd == "status":
@@ -195,11 +327,17 @@ def call(cmd, params=None, paths=None, runner=None):
     if cmd == "list":
         return list_entries(params, paths)
     if cmd == "measure":
-        return measure(params, paths, runner)
+        return enrich_measure(measure(params, paths, runner), paths)
     if cmd == "handover":
         return handover(params, paths)
     if cmd == "ack":
         return ack(params, paths)
+    if cmd == "handover_emit":
+        return handover_emit(params, paths)
+    if cmd == "ralph_trigger":
+        return ralph_trigger(params, paths, runner)
+    if cmd == "breaker_check":
+        return breaker_check(params, paths)
     if cmd == "health":
         return self_diag.health(paths, params.get("processes"))
     return {"ok": False, "cmd": cmd, "error": "неизвестная команда"}

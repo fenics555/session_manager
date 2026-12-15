@@ -45,6 +45,22 @@ def step_rate(series, window=STEP_WINDOW, warmup=WARMUP_STEPS):
     return round(sum(deltas) / len(deltas), 1)
 
 
+def zone(pct, band):
+    # Зоны по IDE\SKILL_ide_noga_health.md §2.1; числа — только из bands(key_rule.json).
+    if not band or pct is None:
+        return ""
+    green = int(band.get("green_max") or 0)
+    down = int(band.get("downshift") or 0)
+    stop = int(band.get("stop") or 0)
+    if pct > stop:
+        return "КРАСНАЯ"
+    if pct >= down:
+        return "ОРАНЖЕВАЯ"
+    if pct > green:
+        return "ЖЁЛТАЯ"
+    return "ЗЕЛЁНАЯ"
+
+
 def supersede(prev, sid, canon):
     for e in prev.values():
         if e.get("canon") == canon and e.get("sid") != sid and e.get("status") != "archived":

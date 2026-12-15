@@ -200,12 +200,16 @@ def build_api(base_dir=None, log=None):
     docs = {
         "status": "живой сторож/lock и число активных/всех окон",
         "list": "фильтр active24/active/all",
-        "measure": "обёртка над noga.py",
+        "measure": "замер окна провайдером (Kilo/Cline, auto): pct, zone, steps_left, provider",
         "handover": "постановка эстафеты в claim_queue",
         "ack": "подтверждение задачи",
+        "handover_emit": "сборка/обновление эстафеты по 11 разделам packet.py + ACK в queue\\incoming",
+        "ralph_trigger": "фоновый запуск ralph_runner.py на PLAN_*.md / ESTAFETA_*.md (CREATE_NO_WINDOW)",
+        "breaker_check": "состояние предохранителя (CLOSED/OPEN/HALF_OPEN) + очередь",
         "health": "самодиагностика узла",
     }
-    for cmd in ("status", "list", "measure", "handover", "ack", "health"):
+    for cmd in ("status", "list", "measure", "handover", "ack", "health",
+                "handover_emit", "ralph_trigger", "breaker_check"):
         api.add(cmd, (lambda name: lambda c, a: session_engine.call(name, c, resolve_paths(c, a)))(cmd), doc=docs[cmd])
     return api
 

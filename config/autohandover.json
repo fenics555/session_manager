@@ -6,6 +6,7 @@
   "cli": "D:\\AI\\vscode_ext\\kilocode.kilo-code-7.8.40-win32-x64\\bin\\kilo.exe",
   "mode": "cli",
   "visible_console": false,
+  "provider": "auto",
   "breaker": {
     "max_no_progress": 2,
     "max_same_error": 2,

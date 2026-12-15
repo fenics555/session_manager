@@ -53,3 +53,19 @@
 (готовая пара + generation>3, dry-run в `PROBA\`) · `test_breaker.py` · `test_packet.py` ·
 `test_ralph_runner.py` · `test_claim_stale_lock.py` · `test_sessions_route.py` ·
 `test_session_bridges.py` · `check_skillmap_ast.py core\loop_watch.py`
+
+## Машинные мосты для ИИ (15.12.2026, «Четыре руки»)
+- Провайдеры (`core\providers\`): единый интерфейс `list_sessions` / `read_usage` / `launch_next`;
+  драйверы `kilo.py` (`kilo.db` mode=ro, `kilo.exe` — `CREATE_NO_WINDOW`) и `cline.py`
+  (стандартный и портативный VS Code: `globalStorage\saoudrizwan.claude-dev\tasks\<id>\ui_messages.json`
+  и `api_conversation_history.json`; used = input + cache read, limit = `contextWindow`,
+  крайний запас 131072). Автовыбор: `"provider": "auto"` в `config\autohandover.json`
+  (env `SESSION_MANAGER_PROVIDER`); подключён в `noga.py`, `core\loop_watch.py`,
+  `core\ralph_runner.py`, `self_diag.py`.
+- Машинные команды (CLI `session_cli.py`, файловый API `api\in\` -> `api\out\`, `session_engine.py`):
+  `measure` — JSON с `pct`, `zone`, `steps_left`, `provider`;
+  `handover_emit` — атомарная сборка/обновление эстафеты по 11 разделам `packet.py` + ACK в `queue\incoming\`;
+  `ralph_trigger` — фоновый запуск `core\ralph_runner.py` на `PLAN_*.md` / `ESTAFETA_*.md` (`CREATE_NO_WINDOW`);
+  `breaker_check` — состояние предохранителя (CLOSED/OPEN/HALF_OPEN) + очередь.
+- Контракт-гейт: `python -X utf8 D:\AI\tools\agent\dev\bridge_check.py` (класс Р, EXIT 0).
+- Тесты: `tests\test_providers_multi.py`, `tests\test_ai_bridges.py` в составе `tests\run_all_tests.py`.

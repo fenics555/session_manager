@@ -11,6 +11,8 @@ CORE = os.path.join(HERE, "core")
 if CORE not in sys.path:
     sys.path.insert(0, CORE)
 
+import providers
+
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def default_paths():
@@ -34,6 +36,7 @@ def default_paths():
         "autohandover": tool.get("settings") or os.path.join(HERE, "config", "autohandover.json"),
         "tool": os.path.join(HERE, "tool.json"),
         "base": os.path.join(HERE, "api"),
+        "estafeta_dir": os.environ.get("SESSION_MANAGER_ESTAFETAS") or r"D:\AI\ЭСТАФЕТЫ",
     }
     for key, name in env_map.items():
         if os.environ.get(name):
@@ -176,6 +179,12 @@ def health(paths=None, processes=None):
     cfg = read_json(paths.get("autohandover"), {})
     exe = cfg.get("cli") or ""
     add("kilo_exe", bool(exe) and os.path.isfile(exe), {"path": exe, "exists": os.path.isfile(exe) if exe else False})
+
+    try:
+        prov = providers.get_provider(cfg=cfg, paths=paths)
+        add("provider", True, {"auto": True, "name": prov.name, "available": bool(prov.available())})
+    except Exception as exc:  # noqa: BLE001
+        add("provider", True, {"auto": True, "error": str(exc)})
 
     queue_root = paths.get("queue") or ""
     incoming = os.path.join(queue_root, "incoming")

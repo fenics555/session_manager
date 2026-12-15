@@ -11,6 +11,7 @@ if CORE not in sys.path:
     sys.path.insert(0, CORE)
 
 import guards
+import providers
 import self_diag
 
 DB_DEFAULT = os.environ.get("KILO_DB") or r"C:\Users\User\.local\share\kilo\kilo.db"
@@ -217,39 +218,19 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
     forecast = None
     series = []
 
-    if db_path and sid and os.path.isfile(db_path):
-        try:
-            con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=8)
-            rows = con.execute(
-                "SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT 1",
-                (sid,)
-            ).fetchall()
-            if rows:
-                d = json.loads(rows[0][0] if isinstance(rows[0][0], str) else rows[0][0].decode("utf-8", "replace"))
-                tk = d.get("tokens") or {}
-                used = int(tk.get("input") or 0)
-                used += int((tk.get("cache") or {}).get("read") or 0)
-                den = int((d.get("limit") or {}).get("context") or 262144)
-                dtk = d.get("tokens") or {}
-                for raw in con.execute(
-                    "SELECT data FROM part WHERE session_id=? AND json_extract(data,'$.type')='step-finish' ORDER BY time_created DESC LIMIT ?",
-                    (sid, guards.STEP_WINDOW)
-                ).fetchall():
-                    try:
-                        x = json.loads(raw[0] if isinstance(raw[0], str) else raw[0].decode("utf-8", "replace"))
-                    except Exception:
-                        continue
-                    tk = x.get("tokens") or {}
-                    cache = x.get("cache") or {}
-                    if tk:
-                        series.append(int(tk.get("input") or 0) + int(cache.get("read") or 0))
-            con.close()
-            if den:
-                pct = round(used * 100.0 / den, 1)
-            else:
-                pct = 0.0
-            kr = self_diag.read_json(key_rule_path, {})
-            bands = kr.get("bands") or {}
+    pview = dict(paths)
+    pview["db"] = db_path
+    cfg = self_diag.read_json(paths.get("autohandover"), {})
+    provider = providers.get_provider(cfg=cfg, paths=pview, session_id=sid)
+    kr = self_diag.read_json(key_rule_path, {})
+    bands = kr.get("bands") or {}
+    usage = provider.read_usage(sid, guards.STEP_WINDOW) if sid else {}
+
+    if usage.get("ok"):
+        used = int(usage.get("used") or 0)
+        den = int(usage.get("den") or 0)
+        series = list(usage.get("series") or [])
+        if den:
             if den >= 262144:
                 band = bands.get("ge_262144")
             else:
@@ -257,15 +238,12 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
             rate = guards.step_rate(series)
             if band and rate > 0:
                 forecast = guards.forecast(used, den, rate, band)
-        except Exception:
-            pct = 0.0
+        pct = round(used * 100.0 / den, 1) if den else 0.0
     else:
         entry = entry or {}
         used = int(entry.get("pct") or 0) if entry else 0
         den = int(entry.get("limit") or 262144) if entry else 262144
         pct = float(entry.get("pct") or 0) if entry else 0.0
-        kr = self_diag.read_json(key_rule_path, {})
-        bands = kr.get("bands") or {}
         if den >= 262144:
             band = bands.get("ge_262144")
         else:
@@ -285,6 +263,9 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
         "band": band,
         "rate": rate,
         "forecast": forecast,
+        "provider": provider.name,
+        "zone": guards.zone(pct, band),
+        "steps_left": (forecast or {}).get("steps_to_stop"),
         "measured_at": (entry or {}).get("measured_at") or "-",
     }
     result["control"] = control_line(result, paths=paths)

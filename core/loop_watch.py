@@ -3,6 +3,7 @@
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_queue as cq
 import guards
+import providers
 
 SESS = os.path.join(os.path.expanduser("~"), ".cline", "data", "sessions")
 ALERT = r"D:\AI\log\urn\cline\LOOP_ALERT.txt"
@@ -543,6 +544,14 @@ def handover_conf():
         return json.load(open(HANDOVER_CONF, encoding="utf-8")) or {}
     except Exception:
         return {}
+
+
+def provider_for(session_id=None):
+    # Автовыбор провайдера ("provider": "auto" в config/autohandover.json): Kilo или Cline.
+    try:
+        return providers.get_provider(cfg=handover_conf(), paths={"autohandover": HANDOVER_CONF}, session_id=session_id)
+    except Exception:
+        return None
 
 
 def journal_read():
@@ -1523,6 +1532,8 @@ def kilo_pass(last):
                          "[ЗАЩИТА ПРОГНОЗ | Задача: %s | dir: %s | окно %d%% | rate ~%d ток/шаг | до downshift %d шагов, до стоп %d | готовь эстафету] | ses: %s"
                          % (title or sid, directory, pct, f["rate"], f["steps_to_downshift"], f["steps_to_stop"], sid), sid)
             reg[sid]["protection"] = prot
+            prov = provider_for(sid)
+            reg[sid]["provider"] = prov.name if prov else "kilo"
             if pct < b["downshift"]:
                 continue
             zone = "СТОП" if pct > b["stop"] else "downshift"
@@ -1578,8 +1589,15 @@ def cline_window(last):
         if not s:
             return
         name = os.path.basename(s)
-        hist = os.path.join(s, "api_conversation_history.json")
-        if os.path.exists(hist):
+        prov = provider_for(name)
+        roots = [s] + [os.path.join(r, name) for r in (prov.roots() if prov and getattr(prov, "roots", None) else [])]
+        hist = None
+        for root in roots:
+            cand = os.path.join(root, "api_conversation_history.json")
+            if os.path.exists(cand):
+                hist = cand
+                break
+        if hist:
             recs = json.load(open(hist, encoding="utf-8"))
         else:
             p = session_messages_path(s)

@@ -6,7 +6,8 @@ import session_api
 import session_engine
 import noga
 
-COMMANDS = ("status", "list", "measure", "handover", "ack", "health")
+COMMANDS = ("status", "list", "measure", "handover", "ack", "health",
+            "handover_emit", "ralph_trigger", "breaker_check")
 
 def run(argv=None, stdout=None, paths=None):
     try:
@@ -30,6 +31,13 @@ def run(argv=None, stdout=None, paths=None):
     ap.add_argument("--queue")
     ap.add_argument("--autohandover")
     ap.add_argument("--db")
+    ap.add_argument("--title")
+    ap.add_argument("--goal")
+    ap.add_argument("--steps")
+    ap.add_argument("--provider")
+    ap.add_argument("--max-legs", type=int)
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--hidden", action="store_true")
     a = ap.parse_args(argv)
 
     p = dict(session_engine.default_paths())
@@ -47,6 +55,13 @@ def run(argv=None, stdout=None, paths=None):
         "path": a.path,
         "note": a.note,
         "hint": a.hint,
+        "title": a.title,
+        "goal": a.goal,
+        "steps": [s.strip() for s in (a.steps or "").split(";") if s.strip()],
+        "provider": a.provider,
+        "max_legs": a.max_legs,
+        "force": a.force,
+        "hidden": a.hidden,
     }
     if a.processes:
         params["processes"] = [int(x) for x in str(a.processes).split(",") if str(x).strip()]
