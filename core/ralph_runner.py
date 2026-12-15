@@ -71,26 +71,38 @@ def _short(lines, limit=6, width=300):
 
 
 def build_prompt(pkt, step, estafeta_path, workspace, leg):
-    """Компактный стартовый промпт по `IDE/SKILL_ide_start_prompt.md` (5-15 строк, только ссылки)."""
-    mode = (pkt or {}).get("mode") or "ПОШАГОВО"
+    """Компактный стартовый промпт по `IDE/SKILL_ide_start_prompt.md` §7/§9 (Вариант A, 13 строк)."""
+    pkt = pkt or {}
+    mode = pkt.get("mode") or "ПОШАГОВО"
+    dir_val = pkt.get("instance") or "none"
+    model = pkt.get("model") or "НЕТ ДАННЫХ (см. LLM\\SKILL_llm_ollama_index.md)"
+    prof = [ln.strip().lstrip("-*+ ").strip()
+            for ln in packet_mod.section_text(pkt, "read_first").splitlines()
+            if ln.strip()][:3]
+    prof_line = "; ".join(prof) if prof else "НЕТ ДАННЫХ (раздел 1 не заполнен)"
     prompt = "\n".join([
         "[START: dir=%s, mode=%s] Эстафета: %s, шаг %d." % (
-            workspace, mode, os.path.basename(estafeta_path or ""), leg),
+            dir_val, mode, os.path.basename(estafeta_path or ""), leg),
         "Правила дома: D:\\AI\\.clinerules (Kilo через AGENTS.md — прочти первым); "
         "карта скиллов: D:\\AI\\repo\\SKILL_index.md.",
-        "Задача: выполни шаг «%s» по эстафете %s." % (step or "-", estafeta_path),
-        "Целевая модель: по конфигурации kilo.exe (в эстафете не задана).",
+        "Задача: выполни шаг «%s» по эстафете %s. Рабочая папка: %s." % (
+            step or "-", estafeta_path, workspace),
+        "Целевая модель: %s." % model,
         "Режим: %s — продолжать строго в нём; смена только по команде владельца "
         "(D:\\AI\\repo\\IDE\\SKILL_ide_handover.md §3 п.11)." % mode,
-        "Скиллы к прочтению: D:\\AI\\.clinerules; D:\\AI\\repo\\CORE\\SKILL_core_recon.md; "
-        "D:\\AI\\repo\\CORE\\SKILL_core_edit_gotchas.md; D:\\AI\\repo\\IDE\\SKILL_ide_handover.md §3; "
-        "D:\\AI\\repo\\IDE\\SKILL_ide_start_prompt.md §7; профильные — по D:\\AI\\repo\\SKILL_index.md.",
+        "Скиллы к прочтению (базовые): D:\\AI\\.clinerules; D:\\AI\\repo\\CORE\\SKILL_core_recon.md; "
+        "D:\\AI\\repo\\CORE\\SKILL_core_edit_gotchas.md; "
+        "D:\\AI\\repo\\CORE\\SKILL_core_anti_hallucination.md.",
+        "Профильные скиллы (2–3, раздел 1 эстафеты): %s" % prof_line,
         "Красные линии: .clinerules §КРАСНЫЕ ЛИНИИ.",
         "Развилка среды: D:\\AI\\repo\\IDE\\SKILL_ide_start_prompt.md §4; "
         "нарезка субагентов: D:\\AI\\repo\\IDE\\SKILL_ide_subagent_orchestration.md.",
+        "Поэтапный план: раздел 4 «ПОРЯДОК ЗАВЕРШЕНИЯ / ТЕКУЩИЙ ПЛАН» эстафеты; "
+        "критерий приёмки — там же.",
         "НЕ трогать: раздел 3 «СТОП-ЛИСТ» эстафеты и файлы вне темы.",
-        "Критерий приёмки: отметь [x] в разделе 4 и обнови разделы 2, 5, 6 эстафеты "
-        "фактами с диска (Select-String/чтение/тест).",
+        "Критерий приёмки: отметь [x] в разделе 4, обнови разделы 2, 5, 6 и 10 эстафеты "
+        "(строка жизни ноги [НОГА: …], без «(заполнить)») фактами с диска "
+        "(Select-String/чтение/тест).",
         "Телеметрия: стартовый паспорт и футер — .clinerules §1.7.",
     ])
     return prompt[:MAX_PROMPT_CHARS]
@@ -167,6 +179,11 @@ def main(argv=None):
         return 4
 
     pkt = _read_packet(estafeta)
+    conflict = packet_mod.mode_conflict(pkt)
+    if conflict:
+        _emit(_summary(estafeta=estafeta, exit_code=4,
+                       reason="mode mismatch: header=%s, section11=%s" % conflict), args.json)
+        return 4
     state = breaker.load(os.path.join(queue_root, "breaker.json"))
     state, halted = breaker.gate(state, queue_root)
     if halted:
@@ -244,7 +261,7 @@ def main(argv=None):
 
         if not args.disable_window_stop:
             measured = measure_window(args.session)
-            entry["window"] = {k: measured.get(k) for k in ("ok", "status", "pct", "den", "src")}
+            entry["window"] = {k: measured.get(k) for k in ("ok", "status", "pct", "den", "src", "band")}
             if measured.get("ok") and measured.get("pct") is not None:
                 band = measured.get("band") or {}
                 stop = band.get("stop")

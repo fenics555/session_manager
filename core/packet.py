@@ -29,6 +29,8 @@ SECTION_KEYS = [key for key, _ in SECTIONS]
 
 _MODE_RE = re.compile(r"^\s*mode:\s*(\S.*?)\s*$")
 _MODE_VALUES = re.compile(r"^(ПОШАГОВО|АВТОНОМНО)(\+ДИСПЕТЧЕР)?$")
+_START_MODE = re.compile(r"\[START:[^\]]*?\bmode=\s*([^\],\s]+)")
+_MODEL = re.compile(r"^\s*(?:целевая\s+модель|модель|model)\s*[:=]\s*(.+?)\s*$", re.M | re.I)
 _SESSION = re.compile(r"session[=:]\s*(ses_[\w]+)")
 _INSTANCE = re.compile(r"^\s*INSTANCE:\s*(.+?)\s*$", re.M)
 _GOAL = re.compile(r"^\s*(?:GOAL|Цель)\s*[:=]\s*(.+?)\s*$", re.M | re.I)
@@ -67,6 +69,8 @@ def blank():
         "session": "",
         "instance": "",
         "goal": "",
+        "model": "",
+        "mode_section": "",
         "header_lines": [],
         "sections": [],
         "checklist": [],
@@ -123,8 +127,19 @@ def parse(text):
     m = _GOAL.search(norm)
     if m:
         pkt["goal"] = m.group(1).strip()
+    m = _MODEL.search("\n".join(header))
+    if m:
+        pkt["model"] = m.group(1).strip()
+    for sec in sections:
+        if sec.get("key") == "leg_mode":
+            m = _START_MODE.search("\n".join(sec.get("lines") or []))
+            if m:
+                pkt["mode_section"] = m.group(1).strip()
+            break
 
     for bi, sec in enumerate(sections):
+        if sec.get("key") != "plan":
+            continue
         in_fence = False
         for li, ln in enumerate(sec["lines"]):
             if _FENCE.match(ln):
@@ -208,9 +223,42 @@ def add_line(pkt, key, text):
     return True
 
 
-def new_packet(title, goal, steps, session="", instance="", mode="ПОШАГОВО"):
+def set_section_text(pkt, key, text):
+    """Заменить содержимое раздела, сохранив хвостовые пустые строки."""
+    sec = find_section(pkt, key)
+    if sec is None:
+        return False
+    lines = sec.get("lines") or []
+    tail = 0
+    while tail < len(lines) and not lines[len(lines) - 1 - tail].strip():
+        tail += 1
+    trailing = lines[len(lines) - tail:] if tail else []
+    sec["lines"] = str(text).splitlines() + trailing
+    return True
+
+
+def section_mode(pkt):
+    sec = find_section(pkt, "leg_mode")
+    if not sec:
+        return ""
+    m = _START_MODE.search("\n".join(sec.get("lines") or []))
+    return m.group(1).strip() if m else ""
+
+
+def mode_conflict(pkt):
+    """Вернуть (header_mode, section_mode) при расхождении mode: шапки и mode= раздела 11."""
+    header = ((pkt or {}).get("mode") or "").strip()
+    section = ((pkt or {}).get("mode_section") or "").strip() or section_mode(pkt)
+    if header and section and header.upper() != section.upper():
+        return header, section
+    return None
+
+
+def new_packet(title, goal, steps, session="", instance="", mode="ПОШАГОВО", model=""):
     mode = (mode or "ПОШАГОВО").strip()
     out = ["# ЭСТАФЕТА: %s" % (title or "без названия"), "", "mode: %s" % mode]
+    if model:
+        out.append("МОДЕЛЬ: %s" % model)
     if instance:
         out.append("INSTANCE: %s" % instance)
     if session:
@@ -262,7 +310,15 @@ def next_step(pkt):
 
 def is_complete(pkt):
     checked, unchecked = counts(pkt)
-    return checked > 0 and unchecked == 0
+    if not (checked > 0 and unchecked == 0):
+        return False
+    sec = find_section(pkt, "leg_health")
+    if sec is None:
+        return False
+    text = "\n".join(sec.get("lines") or [])
+    if "(заполнить)" in text.lower():
+        return False
+    return True
 
 
 def validate(pkt):

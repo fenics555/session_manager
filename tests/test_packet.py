@@ -26,6 +26,7 @@ mode: ПОШАГОВО
 INSTANCE: plm-upgrade
 session=ses_d8b1cc404ffef5Ptp0UPWmW7TL
 GOAL: закрыть все шаги
+MODEL: plm-model
 
 ## 1. ЧТО ЧИТАТЬ ПЕРВЫМ
 - D:\\AI\\.clinerules
@@ -82,6 +83,9 @@ ok(pkt["mode"] == "ПОШАГОВО", "parse: mode из шапки")
 ok(pkt["instance"] == "plm-upgrade", "parse: INSTANCE")
 ok(pkt["session"] == "ses_d8b1cc404ffef5Ptp0UPWmW7TL", "parse: session")
 ok(pkt["goal"] == "закрыть все шаги", "parse: GOAL")
+ok(pkt["model"] == "plm-model", "parse: MODEL из шапки")
+ok(pkt["mode_section"] == "ПОШАГОВО" and packet.mode_conflict(pkt) is None,
+   "parse: mode= раздела 11 совпадает с mode: шапки")
 ok(len(pkt["checklist"]) == 3, "parse: 3 пункта чек-листа")
 ok(packet.counts(pkt) == (1, 2), "counts: 1 checked / 2 unchecked")
 ok(packet.next_step(pkt) == "шаг 2", "next_step: первый [ ]")
@@ -151,6 +155,46 @@ ok(packet.counts(loaded) == (0, 2) and loaded["session"] == "ses_abc"
 ok(packet.progress(pkt, done) == 2, "progress: количество закрытых пунктов")
 auto_new = packet.new_packet("T2", "G2", ["x"], mode="АВТОНОМНО")
 ok(auto_new["mode"] == "АВТОНОМНО" and packet.validate(auto_new) == [], "new_packet: mode передан в шапку")
+ok(packet.new_packet("M", "G", ["a"], model="qwen-test")["model"] == "qwen-test",
+   "new_packet: model передан в шапку")
+
+# нестандартные маркеры * / + и их канонизация только у изменённого пункта
+SAMPLE_MARKS = SAMPLE.replace("- [ ] шаг 2", "* [ ] шаг 2").replace("- [ ] шаг 3", "+  [x] шаг 3")
+SAMPLE_MARKS = SAMPLE_MARKS.replace("- [x] шаг 1", "* [x] шаг 1")
+pkt_m = packet.parse(SAMPLE_MARKS)
+marks_norm = SAMPLE_MARKS.replace("\r\n", "\n")
+ok(packet.render(pkt_m) == marks_norm, "round-trip: маркеры * и + сохраняются без изменений")
+pkt_m["checklist"][1]["checked"] = True
+out_m = packet.render(pkt_m)
+ok("* [ ] шаг 2" not in out_m and "- [x] шаг 2" in out_m and "+  [x] шаг 3" in out_m,
+   "render: изменённый пункт канонизирован, остальные строки с * и + сохранены")
+
+# CRLF -> LF (намеренная нормализация)
+crlf = SAMPLE.replace("\r\n", "\n").replace("\n", "\r\n")
+ok(packet.render(packet.parse(crlf)) == norm, "CRLF→LF: parse нормализует переводы строк, render возвращает LF")
+
+# фильтр чекбоксов: очередь собирается только из раздела 4 (key="plan")
+sample_extra = SAMPLE.replace("- D:\\AI\\repo\\SKILL_index.md\n",
+                               "- D:\\AI\\repo\\SKILL_index.md\n- [ ] чужой чекбокс\n")
+pkt_e = packet.parse(sample_extra)
+ok(packet.counts(pkt_e) == (1, 2) and packet.next_step(pkt_e) == "шаг 2"
+   and len(pkt_e["checklist"]) == 3, "фильтр: чекбоксы вне раздела 4 не попадают в очередь")
+ok(packet.render(pkt_e) == sample_extra.replace("\r\n", "\n"),
+   "фильтр: чужой чекбокс сохраняется в тексте lossless")
+
+# mode-mismatch: шапка ПОШАГОВО, раздел 11 АВТОНОМНО
+mism = packet.parse(SAMPLE.replace("- [START: dir=none, mode=ПОШАГОВО]",
+                                   "- [START: dir=none, mode=АВТОНОМНО]"))
+ok(mism["mode_section"] == "АВТОНОМНО" and packet.mode_conflict(mism) == ("ПОШАГОВО", "АВТОНОМНО"),
+   "mode_conflict: расхождение шапки и раздела 11 обнаружено")
+
+# заглушка (заполнить) в разделе 10 запрещает is_complete
+ph = packet.new_packet("PH", "G", ["a"])
+ph["checklist"][0]["checked"] = True
+ok(not packet.is_complete(ph), "is_complete: заглушка (заполнить) в разделе 10 запрещает завершение")
+ok(packet.set_section_text(ph, "leg_health", "- [НОГА: старт 09:00:00]"),
+   "set_section_text: раздел 10 обновлён")
+ok(packet.is_complete(ph), "is_complete: после валидной строки жизни завершение разрешено")
 
 print("провалов:", fails)
 sys.exit(1 if fails else 0)

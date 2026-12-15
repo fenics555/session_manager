@@ -64,6 +64,8 @@ def fake_leg(cmd, workspace, timeout_sec, visible=True):
         leg = len(PROMPTS)
         packet.add_line(pkt, "facts", "leg%d-evidence: check ok" % leg)
         packet.add_line(pkt, "pitfalls", "leg%d-deadend: no repeat" % leg)
+        if "(заполнить)" in packet.section_text(pkt, "leg_health").lower():
+            packet.set_section_text(pkt, "leg_health", "- [НОГА: старт 09:00:00]")
         packet.save(est, pkt)
         if MODE["mode"] == "move_and_finalize" and packet.counts(pkt)[1] == 0:
             old = os.path.join(SANDBOX, "old_estafetas")

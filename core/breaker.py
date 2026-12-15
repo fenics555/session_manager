@@ -3,7 +3,7 @@
 Контроль реального прогресса между поколениями:
   - смена HEAD / рабочего дерева по git status;
   - продвижение чек-листа эстафеты;
-  - новые строки Evidence.
+  - изменения разделов 2, 5, 6 эстафеты (content_changed).
 Два поколения подряд без прогресса ИЛИ два одинаковых сбоя -> OPEN:
   dead_letter.flag в корне очереди + запись в breaker_notice.log.
 Состояние: CLOSED -> HALF_OPEN -> OPEN (cooldown -> HALF_OPEN, если задан).
@@ -20,9 +20,39 @@ CLOSED = "CLOSED"
 HALF_OPEN = "HALF_OPEN"
 OPEN = "OPEN"
 
-MAX_NO_PROGRESS = int(os.environ.get("SESSION_MANAGER_BREAKER_NO_PROGRESS", "2"))
-MAX_SAME_ERROR = int(os.environ.get("SESSION_MANAGER_BREAKER_SAME_ERROR", "2"))
-COOLDOWN_SEC = int(os.environ.get("SESSION_MANAGER_BREAKER_COOLDOWN", "1800"))
+def _autohandover_path():
+    return os.environ.get("SESSION_MANAGER_AUTOHANDOVER_CONFIG") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "autohandover.json")
+
+
+def _breaker_config():
+    try:
+        with open(_autohandover_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        conf = data.get("breaker") if isinstance(data, dict) else None
+        return conf if isinstance(conf, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _threshold(conf, key, env_name, default):
+    raw = os.environ.get(env_name)
+    if raw is not None and str(raw).strip() != "":
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            pass
+    raw = (conf or {}).get(key, default)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+_BREAKER_CONF = _breaker_config()
+MAX_NO_PROGRESS = _threshold(_BREAKER_CONF, "max_no_progress", "SESSION_MANAGER_BREAKER_NO_PROGRESS", 2)
+MAX_SAME_ERROR = _threshold(_BREAKER_CONF, "max_same_error", "SESSION_MANAGER_BREAKER_SAME_ERROR", 2)
+COOLDOWN_SEC = _threshold(_BREAKER_CONF, "cooldown_sec", "SESSION_MANAGER_BREAKER_COOLDOWN", 1800)
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 

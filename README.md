@@ -16,7 +16,9 @@
 - `session_api.py` / `session_api_adapter.py` — файловый API `api\in\*.json` → `api\out\*.json`, `build_api()`.
 - `session_engine.py` — Python-мост и текстовый формат вывода, тот же разбор данных, что CLI/API.
 - `core\breaker.py` — Circuit Breaker поколений: реальный прогресс (git / чек-лист / изменения
-  разделов 2, 5, 6 эстафеты), 2 поколения без прогресса или 2 одинаковых сбоя → `dead_letter.flag` + `breaker_notice.log`.
+  разделов 2, 5, 6 эстафеты); пороги — `config\autohandover.json` → `breaker`
+  (`max_no_progress`, `max_same_error`, `cooldown_sec`; env `SESSION_MANAGER_BREAKER_*` — override),
+  при срабатывании → `dead_letter.flag` + `breaker_notice.log`.
 - `core\packet.py` — пакет эстафеты по `IDE\SKILL_ide_handover.md` §3: 11 обязательных разделов
   + поле `mode:` в шапке; parse/render (lossless: неизвестные разделы сохраняются) и validate.
 - `core\ralph_runner.py` — автономный внешний цикл `kilo.exe run --auto`: свежий процесс на шаг,
