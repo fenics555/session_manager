@@ -1,7 +1,7 @@
 """Автономный внешний цикл эстафеты поверх `kilo.exe run --auto`.
 
 Один шаг = один свежий процесс Kilo (новый контекст). Состояние между ногами —
-только файл эстафеты (`packet.py`): чек-лист, Evidence, Dead-ends.
+только файл эстафеты (`packet.py`, 11 разделов `IDE/SKILL_ide_handover.md` §3).
 Защита — `breaker.py` (2 поколения без прогресса / 2 одинаковых сбоя -> пауза).
 Контроль окна — `noga.py` (если удалось однозначно определить сессию).
 
@@ -70,32 +70,28 @@ def _short(lines, limit=6, width=300):
     return "\n".join(out) if out else "- (нет)"
 
 
-def build_prompt(pkt, step, estafeta_path, workspace, leg, finalize=False):
-    if finalize:
-        step_text = ("Чек-лист закрыт. Перепроверь Evidence и, если всё действительно готово, "
-                     "выведи ровно %s" % packet_mod.MARKER)
-    else:
-        step_text = step
+def build_prompt(pkt, step, estafeta_path, workspace, leg):
+    """Компактный стартовый промпт по `IDE/SKILL_ide_start_prompt.md` (5-15 строк, только ссылки)."""
+    mode = (pkt or {}).get("mode") or "ПОШАГОВО"
     prompt = "\n".join([
-        "[START: dir=%s, mode=АВТОНОМНО] Эстафета: %s, шаг %d." % (workspace, os.path.basename(estafeta_path), leg),
-        packet_mod.start_block(workspace),
-        "",
-        "Цель: %s" % (pkt.get("goal") or "-"),
-        "Твой единственный шаг: %s" % (step_text or "-"),
-        "",
-        "Evidence — перезапусти/проверь и покажи фактический вывод:",
-        _short(pkt.get("evidence")),
-        "",
-        "Dead-ends — НЕ повторяй:",
-        _short(pkt.get("dead_ends")),
-        "",
-        "Правила шага:",
-        "1) обнови файл эстафеты: отметь выполненный пункт как [x];",
-        "2) допиши в Evidence только проверенные факты (file:line, вывод команд);",
-        "3) при провале добавь строку в Dead-ends с причиной;",
-        "4) обнови «Следующие шаги», если они изменились.",
-        "Если в чек-листе не осталось пунктов [ ] — выведи ровно: %s" % packet_mod.MARKER,
-        "Работай только в %s. Диск Z: не трогай." % workspace,
+        "[START: dir=%s, mode=%s] Эстафета: %s, шаг %d." % (
+            workspace, mode, os.path.basename(estafeta_path or ""), leg),
+        "Правила дома: D:\\AI\\.clinerules (Kilo через AGENTS.md — прочти первым); "
+        "карта скиллов: D:\\AI\\repo\\SKILL_index.md.",
+        "Задача: выполни шаг «%s» по эстафете %s." % (step or "-", estafeta_path),
+        "Целевая модель: по конфигурации kilo.exe (в эстафете не задана).",
+        "Режим: %s — продолжать строго в нём; смена только по команде владельца "
+        "(D:\\AI\\repo\\IDE\\SKILL_ide_handover.md §3 п.11)." % mode,
+        "Скиллы к прочтению: D:\\AI\\.clinerules; D:\\AI\\repo\\CORE\\SKILL_core_recon.md; "
+        "D:\\AI\\repo\\CORE\\SKILL_core_edit_gotchas.md; D:\\AI\\repo\\IDE\\SKILL_ide_handover.md §3; "
+        "D:\\AI\\repo\\IDE\\SKILL_ide_start_prompt.md §7; профильные — по D:\\AI\\repo\\SKILL_index.md.",
+        "Красные линии: .clinerules §КРАСНЫЕ ЛИНИИ.",
+        "Развилка среды: D:\\AI\\repo\\IDE\\SKILL_ide_start_prompt.md §4; "
+        "нарезка субагентов: D:\\AI\\repo\\IDE\\SKILL_ide_subagent_orchestration.md.",
+        "НЕ трогать: раздел 3 «СТОП-ЛИСТ» эстафеты и файлы вне темы.",
+        "Критерий приёмки: отметь [x] в разделе 4 и обнови разделы 2, 5, 6 эстафеты "
+        "фактами с диска (Select-String/чтение/тест).",
+        "Телеметрия: стартовый паспорт и футер — .clinerules §1.7.",
     ])
     return prompt[:MAX_PROMPT_CHARS]
 
@@ -188,23 +184,17 @@ def main(argv=None):
 
     summary = _summary(estafeta=estafeta)
     code = 2
-    finalize_used = False
     for leg in range(1, max(1, args.max_steps or args.max_legs) + 1):
         before_pkt = _read_packet(estafeta)
         _, before_unchecked = packet_mod.counts(before_pkt)
-        finalize = before_unchecked == 0 and not before_pkt.get("marker")
-        if finalize and finalize_used:
-            summary["reason"] = "checklist done but marker missing"
-            code = 2
-            break
         step = packet_mod.next_step(before_pkt)
-        if not step and not finalize:
+        if not step:
             summary["reason"] = "no checklist items"
             code = 2
             break
-        prompt = build_prompt(before_pkt, step, estafeta, workspace, leg, finalize=finalize)
+        prompt = build_prompt(before_pkt, step, estafeta, workspace, leg)
         cmd = build_command(cfg, prompt, "ralph-%s-leg%d" % (before_pkt.get("instance") or "estafeta", leg), workspace)
-        entry = {"leg": leg, "step": step, "finalize": finalize,
+        entry = {"leg": leg, "step": step,
                  "prompt_preview": prompt[:500],
                  "command": [cmd[0], "run", "<prompt>"] + cmd[3:]}
         if args.dry_run:
@@ -225,8 +215,10 @@ def main(argv=None):
             break
         after_git = breaker.git_snapshot(workspace)
         _, after_unchecked = packet_mod.counts(after_pkt)
-        evidence_added = len(after_pkt.get("evidence") or []) > len(before_pkt.get("evidence") or [])
-        progressed = breaker.observe(before_git, after_git, before_unchecked, after_unchecked, evidence_added)
+        content_changed = any(
+            packet_mod.section_text(after_pkt, key) != packet_mod.section_text(before_pkt, key)
+            for key in ("facts", "done_skills", "pitfalls"))
+        progressed = breaker.observe(before_git, after_git, before_unchecked, after_unchecked, content_changed)
         error_sig = None if result["code"] == 0 else ("timeout" if result["timeout"] else "exit:%s" % result["code"])
         state, decision = breaker.update(state, leg, progressed, error_sig,
                                          completed=packet_mod.is_complete(after_pkt))
@@ -234,9 +226,8 @@ def main(argv=None):
         entry.update({"pid": result["pid"], "code": result["code"], "timeout": result["timeout"],
                       "seconds": result["seconds"], "progress": progressed,
                       "unchecked_before": before_unchecked, "unchecked_after": after_unchecked,
-                      "evidence_added": evidence_added, "breaker": state.get("state")})
+                      "content_changed": content_changed, "breaker": state.get("state")})
         summary["legs"].append(entry)
-        finalize_used = finalize_used or finalize
 
         if decision["halt"]:
             breaker.write_pause(decision["reason"], queue_root=queue_root, generation=leg,

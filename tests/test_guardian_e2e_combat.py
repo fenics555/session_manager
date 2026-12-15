@@ -52,8 +52,6 @@ def fake_leg(cmd, workspace, timeout_sec, visible=True):
     pkt = packet.load(est)
     _, unchecked = packet.counts(pkt)
     if unchecked == 0:
-        pkt["marker"] = True
-        packet.save(est, pkt)
         if MODE["mode"] == "move_and_finalize":
             old = os.path.join(SANDBOX, "old_estafetas")
             os.makedirs(old, exist_ok=True)
@@ -64,9 +62,13 @@ def fake_leg(cmd, workspace, timeout_sec, visible=True):
                 item["checked"] = True
                 break
         leg = len(PROMPTS)
-        pkt["evidence"].append("leg%d-evidence: check ok" % leg)
-        pkt["dead_ends"].append("leg%d-deadend: no repeat" % leg)
+        packet.add_line(pkt, "facts", "leg%d-evidence: check ok" % leg)
+        packet.add_line(pkt, "pitfalls", "leg%d-deadend: no repeat" % leg)
         packet.save(est, pkt)
+        if MODE["mode"] == "move_and_finalize" and packet.counts(pkt)[1] == 0:
+            old = os.path.join(SANDBOX, "old_estafetas")
+            os.makedirs(old, exist_ok=True)
+            os.rename(est, os.path.join(old, os.path.basename(est)))
     return {"pid": 0, "code": 0, "timeout": False, "seconds": 0.05}
 
 
@@ -84,13 +86,13 @@ def run_main(argv):
 ralph_runner.run_leg = fake_leg
 os.makedirs(WS, exist_ok=True)
 
-# ── 1. Сквозной цикл 3 поколения + передача Evidence/Dead-ends ──
+# ── 1. Сквозной цикл 3 поколения + накопление разделов 2/6 эстафеты ──
 fresh()
 est1 = os.path.join(SANDBOX, "ESTAFETA_E2E.md")
 pkt1 = packet.new_packet("E2E COMBAT", "три поколения",
                           ["Шаг 1", "Шаг 2", "Шаг 3"], session="ses_e2e_combat", instance="guardian_e2e")
-pkt1["evidence"] = ["seed evidence: авторская проверка"]
-pkt1["dead_ends"] = ["seed deadend: авторская заметка"]
+packet.add_line(pkt1, "facts", "seed evidence: авторская проверка")
+packet.add_line(pkt1, "pitfalls", "seed deadend: авторская заметка")
 packet.save(est1, pkt1)
 MODE.update(mode="work", estafeta=est1)
 PROMPTS.clear()
@@ -98,17 +100,22 @@ code, out = run_main(["--estafeta", est1, "--json", "--workspace", WS,
                       "--queue-root", QUEUE, "--disable-window-stop", "--max-legs", "4"])
 data = json.loads(out.strip().splitlines()[-1])
 ok(code == 0 and data["reason"] == "complete", "цикл 3 поколений: exit 0, complete")
-ok(len(data["legs"]) == 4, "цикл: 3 шага + finalize = 4 ноги")
-seq = [d["step"] for d in data["legs"][:3]]
+ok(len(data["legs"]) == 3, "цикл: 3 шага = 3 ноги (без маркера/finalize)")
+seq = [d["step"] for d in data["legs"]]
 ok(seq == ["Шаг 1", "Шаг 2", "Шаг 3"], "шаги закрывались последовательно")
-ok(data["legs"][3]["finalize"], "последняя нога — finalize")
-ok("seed evidence" in PROMPTS[1] and "leg1-evidence" in PROMPTS[1], "Evidence leg1 перешёл в leg2")
-ok("leg2-evidence" in PROMPTS[2] and "seed deadend" in PROMPTS[2], "Evidence/Dead-ends лег 1-2 перешли в leg3")
-ok("leg2-deadend" in PROMPTS[2], "Dead-ends leg2 попал в prompt leg3")
-ok("Чек-лист закрыт" in PROMPTS[3], "finalize-промпт требует маркер")
+ok("ESTAFETA_E2E.md" in PROMPTS[0] and "Шаг 2" in PROMPTS[1] and "Шаг 3" in PROMPTS[2],
+   "промпты ссылаются на эстафету и текущий шаг")
+ok("mode=ПОШАГОВО]" in PROMPTS[0] and "D:\\AI\\.clinerules" in PROMPTS[0],
+   "промпт: mode из шапки + ссылка на закон")
 final = packet.load(est1)
-ok(all(i["checked"] for i in final["checklist"]) and final["marker"], "итог: чек-лист закрыт, маркер в файле")
-ok(len(final["evidence"]) >= 3 and len(final["dead_ends"]) >= 3, "Evidence/Dead-ends накапливаются между ногами")
+ok(all(i["checked"] for i in final["checklist"]) and packet.is_complete(final),
+   "итог: чек-лист закрыт (is_complete)")
+facts = packet.section_text(final, "facts")
+pitfalls = packet.section_text(final, "pitfalls")
+ok("seed evidence" in facts and all(("leg%d-evidence" % n) in facts for n in (1, 2, 3)),
+   "раздел 2 (факты) накапливается между ногами")
+ok("seed deadend" in pitfalls and all(("leg%d-deadend" % n) in pitfalls for n in (1, 2, 3)),
+   "раздел 6 (грабли) накапливается между ногами")
 ok(data["breaker"]["state"] == "CLOSED" and not os.path.exists(os.path.join(QUEUE, "dead_letter.flag")),
    "штатный цикл: breaker CLOSED, без dead_letter")
 
@@ -241,7 +248,8 @@ try:
 except Exception as exc:
     ok(False, "крах при чтении перенесённой эстафеты: %s" % exc)
 moved = os.path.join(SANDBOX, "old_estafetas", "ESTAFETA_MOVE.md")
-ok(os.path.exists(moved) and packet.load(moved)["marker"], "нога корректно закрыла и перенесла эстафету")
+ok(os.path.exists(moved) and packet.is_complete(packet.load(moved)),
+   "нога корректно закрыла и перенесла эстафету")
 try:
     code2, out2 = run_main(["--estafeta", moved, "--json", "--workspace", WS,
                             "--queue-root", QUEUE, "--disable-window-stop", "--max-legs", "3"])

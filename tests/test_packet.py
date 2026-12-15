@@ -22,30 +22,63 @@ def ok(cond, label):
 
 
 SAMPLE = """# ЭСТАФЕТА: PLM upgrade
+mode: ПОШАГОВО
 INSTANCE: plm-upgrade
 session=ses_d8b1cc404ffef5Ptp0UPWmW7TL
 GOAL: закрыть все шаги
 
-## Главные правила дома (.clinerules)
-- читать закон перед работой; Z: не трогать
+## 1. ЧТО ЧИТАТЬ ПЕРВЫМ
+- D:\\AI\\.clinerules
+- D:\\AI\\repo\\SKILL_index.md
 
-## [ ] Чек-лист
+### 1.1. Подраздел
+- вложенный пункт
+
+## 2. ФАКТЫ О СИСТЕМЕ
+- `git status --porcelain` -> clean
+
+## 3. СТОП-ЛИСТ
+- ничего не удалять
+
+## 4. ПОРЯДОК ЗАВЕРШЕНИЯ / ТЕКУЩИЙ ПЛАН
 - [x] шаг 1
 - [ ] шаг 2
 - [ ] шаг 3
 
-## Факты/доказательства (Evidence)
-- `pytest -q` -> 12 passed
+## 5. ЧТО СДЕЛАНО И СКИЛЛЫ
+- сделано: парсер
 
-## Тупики и грабли (Dead-ends)
-- прямой UPDATE без бэкапа
+## 6. ГРАБЛИ И СПОСОБЫ ИЗБЕГАНИЯ
+- симптом -> причина -> обход -> путь
 
-## Следующие шаги (Next)
-- шаг 2
+## 7. НАСТРОЙКИ/КЛЮЧИ
+- mode=cli
+
+## 8. КОМАНДЫ
+```
+# комментарий внутри блока кода
+python -X utf8 tests\\run_all_tests.py
+```
+- `Select-String` проверка
+
+## 9. ПРОВАЛЫ СЕССИИ + ССЫЛКИ НА ЗАКОНЫ
+- нарушений нет
+
+## 10. СТРОКА ЖИЗНИ НОГИ
+- [НОГА: старт 09:00:00]
+
+## 11. РЕЖИМ РАБОТЫ НОГИ (Ф-2)
+- [START: dir=none, mode=ПОШАГОВО] — продолжать в том же режиме.
+
+## 12. ПРИЛОЖЕНИЕ ВЛАДЕЛЬЦА (неизвестный раздел)
+произвольный текст пользователя
+#### подзаголовок уровня 4
+- пользовательский пункт без чекбокса
 """
 
 pkt = packet.parse(SAMPLE)
 ok(pkt["title"] == "PLM upgrade", "parse: title")
+ok(pkt["mode"] == "ПОШАГОВО", "parse: mode из шапки")
 ok(pkt["instance"] == "plm-upgrade", "parse: INSTANCE")
 ok(pkt["session"] == "ses_d8b1cc404ffef5Ptp0UPWmW7TL", "parse: session")
 ok(pkt["goal"] == "закрыть все шаги", "parse: GOAL")
@@ -53,43 +86,71 @@ ok(len(pkt["checklist"]) == 3, "parse: 3 пункта чек-листа")
 ok(packet.counts(pkt) == (1, 2), "counts: 1 checked / 2 unchecked")
 ok(packet.next_step(pkt) == "шаг 2", "next_step: первый [ ]")
 ok(not packet.is_complete(pkt), "is_complete: рано")
-ok(not packet.is_complete(pkt, require_marker=False), "is_complete: unchecked держит")
+ok(packet.validate(pkt) == [], "validate: 11 разделов + mode валидны")
 
-# round-trip
-text = packet.render(pkt)
-pkt2 = packet.parse(text)
-ok(pkt2["checklist"] == pkt["checklist"], "render/parse: чек-лист")
-ok(pkt2["evidence"] == pkt["evidence"], "render/parse: evidence")
-ok(pkt2["dead_ends"] == pkt["dead_ends"], "render/parse: dead-ends")
-ok(pkt2["next_steps"] == pkt["next_steps"], "render/parse: next")
-ok(packet.validate(pkt2) == [], "validate: полный пакет валиден")
-ok(pkt.get("home_rules") == ["читать закон перед работой; Z: не трогать"], "parse: секция правил дома")
-block = packet.start_block("D:\\AI")
-ok(packet.HOME_RULES_TITLE in block and "120 строк" in block and "КРАХ" in block and "Z:" in block,
-   "start_block: лимиты/триггер КРАХ/Z: в блоке")
+# round-trip не теряет ни одной строки (включая неизвестный раздел и подразделы)
+norm = SAMPLE.replace("\r\n", "\n")
+rendered = packet.render(pkt)
+ok(rendered == norm, "round-trip: render(parse(text)) == text (без потерь)")
+pkt2 = packet.parse(rendered)
+ok(packet.render(pkt2) == norm, "round-trip: повторный parse/render без потерь")
+unknown = [s for s in pkt["sections"] if s["key"] is None]
+ok(len(unknown) == 1 and "ПРИЛОЖЕНИЕ ВЛАДЕЛЬЦА" in unknown[0]["heading"]
+   and any("произвольный текст пользователя" in ln for ln in unknown[0]["lines"]),
+   "неизвестный раздел сохранён в sections")
+known = [s for s in pkt["sections"] if s["key"]]
+ok(len(known) == 11, "распознаны все 11 обязательных разделов")
+ok(any("### 1.1. Подраздел" in ln for ln in pkt["sections"][0]["lines"]),
+   "вложенные ### остаются внутри раздела")
+ok(len(pkt["sections"]) == 12, "строка # внутри блока кода не создаёт раздел")
 
-# complete только с маркером и закрытым чек-листом
+# изменение чек-листа отражается в тексте, остальные строки не тронуты
+pkt3 = packet.parse(SAMPLE)
+pkt3["checklist"][1]["checked"] = True
+changed = packet.render(pkt3)
+ok("- [x] шаг 2" in changed and packet.counts(packet.parse(changed)) == (2, 1),
+   "render: изменение чек-листа применено")
+diff = [i for i, (a, b) in enumerate(zip(norm.split("\n"), changed.split("\n"))) if a != b]
+ok(len(diff) == 1 and norm.split("\n")[diff[0]] == "- [ ] шаг 2", "render: изменена ровно одна строка")
+
+# завершение = все пункты закрыты (маркера больше нет)
 done = packet.parse(SAMPLE.replace("[ ] шаг 2", "[x] шаг 2").replace("[ ] шаг 3", "[x] шаг 3"))
-ok(not packet.is_complete(done), "closed checklist без маркера != complete")
-done_text = packet.render(done) + "\n" + packet.MARKER + "\n"
-done2 = packet.parse(done_text)
-ok(packet.is_complete(done2), "маркер + closed checklist = complete")
+ok(packet.is_complete(done), "is_complete: закрытый чек-лист")
+ok(not hasattr(packet, "MARKER") and "<promise>COMPLETE</promise>" not in packet.render(pkt),
+   "маркер <promise>COMPLETE</promise> удалён")
+ok(not hasattr(packet, "HOME_RULES") and not hasattr(packet, "HOME_RULES_TITLE")
+   and not hasattr(packet, "start_block"), "HOME_RULES/start_block удалены")
 
-# неполный пакет
+# неполный пакет и mode
 thin = packet.blank()
 thin["checklist"] = [{"checked": False, "text": "x"}]
 missing = packet.validate(thin)
-ok("evidence" in missing and "dead_ends" in missing and "session" in missing, "validate: находит пропуски")
-ok("home_rules" in missing, "validate: стартовый блок правил обязателен")
+ok("mode" in missing and set(missing) == set(["mode"] + packet.SECTION_KEYS),
+   "validate: находит отсутствие mode и всех 11 разделов")
+bad_mode = packet.parse(SAMPLE.replace("mode: ПОШАГОВО", "mode: КАК-ТО"))
+ok("mode" in packet.validate(bad_mode), "validate: недопустимый mode")
+auto_mode = packet.parse(SAMPLE.replace("mode: ПОШАГОВО", "mode: АВТОНОМНО+ДИСПЕТЧЕР"))
+ok("mode" not in packet.validate(auto_mode) and auto_mode["mode"] == "АВТОНОМНО+ДИСПЕТЧЕР",
+   "validate: АВТОНОМНО+ДИСПЕТЧЕР допустим")
+no_mode = packet.parse("\n".join(ln for ln in norm.split("\n") if not ln.startswith("mode:")))
+ok(no_mode["mode"] == "" and "mode" in packet.validate(no_mode), "parse: без mode -> missing mode")
 
-# new_packet + save/load
+# new_packet + save/load + add_line
 fresh = packet.new_packet("T", "G", ["a", "b"], session="ses_abc")
-ok(fresh["home_rules"] == packet.HOME_RULES, "new_packet: обязательный блок правил дома")
+ok(packet.validate(fresh) == [], "new_packet: валиден (11 разделов + mode)")
+ok(fresh["mode"] == "ПОШАГОВО", "new_packet: mode по умолчанию ПОШАГОВО")
+ok(len([s for s in fresh["sections"] if s["key"]]) == 11, "new_packet: 11 разделов")
+ok(packet.add_line(fresh, "facts", "новый факт") and "новый факт" in packet.section_text(fresh, "facts"),
+   "add_line: строка добавлена в раздел 2")
 path = os.path.join(TEST_DIR, "e.md")
 packet.save(path, fresh)
 loaded = packet.load(path)
-ok(packet.counts(loaded) == (0, 2) and loaded["session"] == "ses_abc", "save/load")
+ok(packet.counts(loaded) == (0, 2) and loaded["session"] == "ses_abc"
+   and packet.validate(loaded) == [] and "новый факт" in packet.section_text(loaded, "facts"),
+   "save/load: цикл сохранён")
 ok(packet.progress(pkt, done) == 2, "progress: количество закрытых пунктов")
+auto_new = packet.new_packet("T2", "G2", ["x"], mode="АВТОНОМНО")
+ok(auto_new["mode"] == "АВТОНОМНО" and packet.validate(auto_new) == [], "new_packet: mode передан в шапку")
 
 print("провалов:", fails)
 sys.exit(1 if fails else 0)

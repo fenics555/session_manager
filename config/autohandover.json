@@ -5,9 +5,5 @@
   "workspace": "D:\\AI",
   "cli": "D:\\AI\\vscode_ext\\kilocode.kilo-code-7.8.40-win32-x64\\bin\\kilo.exe",
   "mode": "cli",
-  "code_exe": "D:\\AI\\VSCode\\Code.exe",
-  "palette_command": "Kilo Code: New Task",
-  "gui_settle_sec": 2.5,
-  "visible_console": false,
-  "uri_template": "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"
+  "visible_console": false
 }

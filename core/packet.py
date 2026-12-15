@@ -1,14 +1,9 @@
-"""Структурированный пакет передачи эстафеты.
+"""Пакет эстафеты по `IDE/SKILL_ide_handover.md` §3.
 
-Стандартные секции (по мотивам continuous-claude):
-  1. `## [ ] Чек-лист`            — `- [ ]` / `- [x]`
-  2. `## Факты/доказательства (Evidence)` — что перепроверить следующей ноге
-  3. `## Тупики и грабли (Dead-ends)`     — что НЕ повторять
-  4. `## Следующие шаги (Next)`           — опционально
-  5. `## Указатели (Pointers)`            — опционально
-Стоп-маркер: `<promise>COMPLETE</promise>` (пишется только когда чек-лист закрыт).
-
-Модуль без побочных эффектов: только parse/render/validate/progress.
+Формат: 11 обязательных разделов (заголовки уровня `##`) и поле `mode:` в шапке.
+Модуль без побочных эффектов: parse/render/validate/counts/next_step/progress.
+`parse()` -> `render()` сохраняет все строки, включая пользовательские и неизвестные
+разделы, поэтому round-trip не теряет данных.
 """
 
 import json
@@ -16,167 +11,240 @@ import os
 import re
 import sys
 
-MARKER = "<promise>COMPLETE</promise>"
-SECTION_CHECKLIST = "Чек-лист"
-SECTION_EVIDENCE = "Факты/доказательства (Evidence)"
-SECTION_DEAD_ENDS = "Тупики и грабли (Dead-ends)"
-SECTION_NEXT = "Следующие шаги (Next)"
-SECTION_POINTERS = "Указатели (Pointers)"
+SECTIONS = [
+    ("read_first", "ЧТО ЧИТАТЬ ПЕРВЫМ"),
+    ("facts", "ФАКТЫ О СИСТЕМЕ"),
+    ("stop_list", "СТОП-ЛИСТ"),
+    ("plan", "ПОРЯДОК ЗАВЕРШЕНИЯ / ТЕКУЩИЙ ПЛАН"),
+    ("done_skills", "ЧТО СДЕЛАНО И СКИЛЛЫ"),
+    ("pitfalls", "ГРАБЛИ И СПОСОБЫ ИЗБЕГАНИЯ"),
+    ("settings", "НАСТРОЙКИ/КЛЮЧИ"),
+    ("commands", "КОМАНДЫ"),
+    ("failures", "ПРОВАЛЫ СЕССИИ + ССЫЛКИ НА ЗАКОНЫ"),
+    ("leg_health", "СТРОКА ЖИЗНИ НОГИ"),
+    ("leg_mode", "РЕЖИМ РАБОТЫ НОГИ"),
+]
+SECTION_TITLES = dict(SECTIONS)
+SECTION_KEYS = [key for key, _ in SECTIONS]
 
-_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
-_ITEM = re.compile(r"^\s*[-*+]\s*\[([ xX])\]\s*(.*?)\s*$")
-_BULLET = re.compile(r"^\s*[-*+]\s+(.*?)\s*$")
+_MODE_RE = re.compile(r"^\s*mode:\s*(\S.*?)\s*$")
+_MODE_VALUES = re.compile(r"^(ПОШАГОВО|АВТОНОМНО)(\+ДИСПЕТЧЕР)?$")
 _SESSION = re.compile(r"session[=:]\s*(ses_[\w]+)")
 _INSTANCE = re.compile(r"^\s*INSTANCE:\s*(.+?)\s*$", re.M)
 _GOAL = re.compile(r"^\s*(?:GOAL|Цель)\s*[:=]\s*(.+?)\s*$", re.M | re.I)
+_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+_ITEM = re.compile(r"^(\s*)[-*+]\s*\[([ xX])\]\s*(.*?)\s*$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
 
-HOME_RULES_TITLE = "Главные правила дома (.clinerules)"
-HOME_RULES = [
-    "полный закон — D:\\AI\\.clinerules, карта скиллов — D:\\AI\\repo\\SKILL_index.md; язык чата — русский",
-    "перед чтением — разведка и только релевантное по карте; чтение ≤120 строк/ход, профильный скилл — 20–40 строк",
-    "правка редактором ≤5 КБ, insert_line запрещён; после каждой правки — проверка (Select-String)",
-    "при сбое/ошибке инструмента — строка «КРАХ — признак <kind>» в D:\\AI\\INBOX.md, дальше REVIVE по §5.1; неразобранную КРАХ не чистить",
-    "Z: не трогать; .clinerules и SKILL_*.md — только по прямому слову владельца",
-    "замер окна — только по IDE\\SKILL_ide_window_measure (своя сессия; ORDER BY time_updated DESC запрещён); каждый стоп — с футером [НОГА: …]",
+_SECTION_HINTS = [
+    ("read_first", ("ЧТО ЧИТАТЬ ПЕРВЫМ", "ЧТО ПРОЧИТАТЬ ПЕРВЫМ")),
+    ("facts", ("ФАКТЫ О СИСТЕМЕ",)),
+    ("stop_list", ("СТОП-ЛИСТ", "СТОП ЛИСТ")),
+    ("plan", ("ПОРЯДОК ЗАВЕРШЕНИЯ", "ТЕКУЩИЙ ПЛАН")),
+    ("done_skills", ("ЧТО СДЕЛАНО",)),
+    ("pitfalls", ("ГРАБЛИ",)),
+    ("settings", ("НАСТРОЙКИ",)),
+    ("commands", ("КОМАНДЫ",)),
+    ("failures", ("ПРОВАЛЫ СЕССИИ",)),
+    ("leg_health", ("СТРОКА ЖИЗНИ НОГИ",)),
+    ("leg_mode", ("РЕЖИМ РАБОТЫ НОГИ",)),
 ]
 
 
-def start_block(workspace=r"D:\AI"):
-    """Обязательный стартовый блок правил дома для каждой новой ноги."""
-    lines = ["## %s" % HOME_RULES_TITLE]
-    for rule in HOME_RULES:
-        lines.append("- " + rule)
-    return "\n".join(lines)
-
-
-def _kind(title):
-    low = title.lower()
-    if "чек-лист" in low or "checklist" in low or "план" in low:
-        return "checklist"
-    if "evidence" in low or "доказательств" in low:
-        return "evidence"
-    if "dead" in low or "тупик" in low or "грабли" in low:
-        return "dead_ends"
-    if "правила дома" in low or "home_rules" in low:
-        return "home_rules"
-    if "next" in low or "следующие" in low or "шаги" in low:
-        return "next_steps"
-    if "pointers" in low or "указател" in low or "файлы" in low:
-        return "pointers"
+def section_key(title):
+    low = (title or "").upper()
+    for key, hints in _SECTION_HINTS:
+        for hint in hints:
+            if hint in low:
+                return key
     return None
 
 
 def blank():
     return {
         "title": "",
-        "instance": "",
+        "mode": "",
         "session": "",
+        "instance": "",
         "goal": "",
-        "home_rules": [],
-        "checklist": [],
-        "evidence": [],
-        "dead_ends": [],
-        "next_steps": [],
-        "pointers": [],
-        "marker": False,
+        "header_lines": [],
         "sections": [],
+        "checklist": [],
+        "_checklist_src": [],
     }
 
 
 def parse(text):
-    """Разобрать эстафету в dict. Не падает на незнакомом формате."""
-    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    """Разобрать эстафету, сохранив все строки (включая неизвестные разделы)."""
+    norm = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = norm.split("\n") if norm else []
     pkt = blank()
-    pkt["marker"] = MARKER in text
-    m = _INSTANCE.search(text)
-    if m:
-        pkt["instance"] = m.group(1).strip()
-    m = _SESSION.search(text)
+    header = pkt["header_lines"]
+    sections = pkt["sections"]
+    current = header
+    seen_h1 = False
+    in_fence = False
+
+    for line in lines:
+        if _FENCE.match(line):
+            current.append(line)
+            in_fence = not in_fence
+            continue
+        h = None if in_fence else _HEADING.match(line)
+        if h:
+            level = len(h.group(1))
+            title = h.group(2).strip()
+            if level == 1 and not seen_h1 and not sections:
+                seen_h1 = True
+                header.append(line)
+                current = header
+                continue
+            if level in (1, 2):
+                sec = {"key": section_key(title), "level": level, "heading": line, "lines": []}
+                sections.append(sec)
+                current = sec["lines"]
+                continue
+        current.append(line)
+
+    if seen_h1:
+        first = next((ln for ln in header if ln.startswith("# ")), "")
+        pkt["title"] = re.sub(r"^#\s*(?:эстафета\s*[:：]\s*)?", "", first, flags=re.I).strip()
+    for ln in header:
+        m = _MODE_RE.match(ln)
+        if m:
+            pkt["mode"] = m.group(1).strip()
+            break
+    m = _SESSION.search(norm)
     if m:
         pkt["session"] = m.group(1).strip()
-    m = _GOAL.search(text)
+    m = _INSTANCE.search(norm)
+    if m:
+        pkt["instance"] = m.group(1).strip()
+    m = _GOAL.search(norm)
     if m:
         pkt["goal"] = m.group(1).strip()
 
-    current = None
-    seen_title = False
-    for line in text.split("\n"):
-        h = _HEADING.match(line)
-        if h:
-            level, title = h.group(1), h.group(2).strip()
-            kind = _kind(title)
-            if not seen_title and level == "#" and not kind:
-                pkt["title"] = re.sub(r"^\s*эстафета\s*[:：]\s*", "", title, flags=re.I).strip()
-                seen_title = True
-                current = None
+    for bi, sec in enumerate(sections):
+        in_fence = False
+        for li, ln in enumerate(sec["lines"]):
+            if _FENCE.match(ln):
+                in_fence = not in_fence
                 continue
-            seen_title = True
-            current = kind
-            if kind and kind not in pkt["sections"]:
-                pkt["sections"].append(kind)
-            continue
-
-        if current == "checklist":
-            m = _ITEM.match(line)
+            if in_fence:
+                continue
+            m = _ITEM.match(ln)
             if m:
-                pkt["checklist"].append({"checked": m.group(1).lower() == "x",
-                                         "text": m.group(2).strip()})
-                continue
-        if current in ("evidence", "dead_ends", "next_steps", "pointers", "home_rules"):
-            m = _BULLET.match(line)
-            value = (m.group(1) if m else line).strip()
-            if value:
-                pkt[current].append(value)
+                checked = m.group(2).lower() == "x"
+                pkt["checklist"].append({"checked": checked, "text": m.group(3)})
+                pkt["_checklist_src"].append({
+                    "block": bi, "line": li, "indent": m.group(1),
+                    "checked": checked, "text": m.group(3),
+                })
     return pkt
 
 
 def render(pkt):
     pkt = pkt or blank()
-    out = ["# ЭСТАФЕТА: %s" % (pkt.get("title") or "без названия"), ""]
-    if pkt.get("instance"):
-        out.append("INSTANCE: %s" % pkt["instance"])
-    if pkt.get("session"):
-        out.append("session=%s" % pkt["session"])
-    if pkt.get("goal"):
-        out.append("GOAL: %s" % pkt["goal"])
-    if pkt.get("home_rules"):
-        out += ["", "## %s" % HOME_RULES_TITLE]
-        for line in pkt["home_rules"]:
-            out.append("- %s" % line)
-    out += ["", "## [ ] %s" % SECTION_CHECKLIST]
-    for item in pkt.get("checklist") or []:
-        out.append("- [%s] %s" % ("x" if item.get("checked") else " ", item.get("text") or ""))
-    out += ["", "## %s" % SECTION_EVIDENCE]
-    for line in pkt.get("evidence") or []:
-        out.append("- %s" % line)
-    out += ["", "## %s" % SECTION_DEAD_ENDS]
-    for line in pkt.get("dead_ends") or []:
-        out.append("- %s" % line)
-    if pkt.get("next_steps"):
-        out += ["", "## %s" % SECTION_NEXT]
-        for line in pkt["next_steps"]:
-            out.append("- %s" % line)
-    if pkt.get("pointers"):
-        out += ["", "## %s" % SECTION_POINTERS]
-        for line in pkt["pointers"]:
-            out.append("- %s" % line)
-    if pkt.get("marker"):
-        out += ["", MARKER]
-    return "\n".join(out).rstrip() + "\n"
+    out = list(pkt.get("header_lines") or [])
+    sections = pkt.get("sections") or []
+    body = [list(sec.get("lines") or []) for sec in sections]
+    items = pkt.get("checklist") or []
+    srcs = pkt.get("_checklist_src") or []
+
+    for idx, src in enumerate(srcs):
+        if idx >= len(items):
+            break
+        item = items[idx]
+        if bool(item.get("checked")) == bool(src.get("checked")) and \
+                (item.get("text") or "") == (src.get("text") or ""):
+            continue
+        bi, li = src.get("block"), src.get("line")
+        if bi is None or li is None or bi >= len(body) or li >= len(body[bi]):
+            continue
+        body[bi][li] = "%s- [%s] %s" % (
+            src.get("indent") or "",
+            "x" if item.get("checked") else " ",
+            item.get("text") or "")
+
+    if len(items) > len(srcs):
+        target = next((i for i, sec in enumerate(sections) if sec.get("key") == "plan"), None)
+        if target is not None:
+            tbody = body[target]
+            tail = 0
+            while tail < len(tbody) and not tbody[len(tbody) - 1 - tail].strip():
+                tail += 1
+            for item in items[len(srcs):]:
+                tbody.insert(len(tbody) - tail, "- [%s] %s" % (
+                    "x" if item.get("checked") else " ", item.get("text") or ""))
+
+    for sec, lines in zip(sections, body):
+        out.append(sec.get("heading") or "")
+        out.extend(lines)
+    return "\n".join(out)
 
 
-def new_packet(title, goal, steps, session="", instance=""):
-    pkt = blank()
-    pkt.update({
-        "title": title,
-        "goal": goal,
-        "session": session,
-        "instance": instance,
-        "checklist": [{"checked": False, "text": s} for s in (steps or [])],
-        "home_rules": list(HOME_RULES),
-        "sections": ["checklist", "evidence", "dead_ends"],
-    })
-    return pkt
+def find_section(pkt, key):
+    for sec in (pkt or {}).get("sections") or []:
+        if sec.get("key") == key:
+            return sec
+    return None
+
+
+def section_text(pkt, key):
+    sec = find_section(pkt, key)
+    return "\n".join(sec.get("lines") or []) if sec else ""
+
+
+def add_line(pkt, key, text):
+    """Добавить строку-буллет в конец содержимого раздела (перед хвостовыми пустыми строками)."""
+    sec = find_section(pkt, key)
+    if sec is None:
+        return False
+    lines = sec.setdefault("lines", [])
+    tail = 0
+    while tail < len(lines) and not lines[len(lines) - 1 - tail].strip():
+        tail += 1
+    lines.insert(len(lines) - tail, "- " + str(text))
+    return True
+
+
+def new_packet(title, goal, steps, session="", instance="", mode="ПОШАГОВО"):
+    mode = (mode or "ПОШАГОВО").strip()
+    out = ["# ЭСТАФЕТА: %s" % (title or "без названия"), "", "mode: %s" % mode]
+    if instance:
+        out.append("INSTANCE: %s" % instance)
+    if session:
+        out.append("session=%s" % session)
+    if goal:
+        out.append("GOAL: %s" % goal)
+    out.append("")
+    plan_steps = [str(s) for s in (steps or [])] or ["(чек-лист пуст)"]
+    bodies = {
+        "read_first": [
+            "- D:\\AI\\.clinerules",
+            "- D:\\AI\\repo\\SKILL_index.md",
+            "- D:\\AI\\repo\\IDE\\SKILL_ide_handover.md",
+            "- D:\\AI\\repo\\IDE\\SKILL_ide_start_prompt.md",
+        ],
+        "facts": ["- (заполнить факты счётчиком с диска)"],
+        "stop_list": ["- (заполнить стоп-лист)"],
+        "plan": ["- [ ] %s" % s for s in plan_steps],
+        "done_skills": ["- (заполнить)"],
+        "pitfalls": ["- (заполнить)"],
+        "settings": ["- (заполнить)"],
+        "commands": ["- (заполнить)"],
+        "failures": ["- (заполнить)"],
+        "leg_health": ["- (заполнить)"],
+        "leg_mode": [
+            "- [START: dir=none, mode=%s] — продолжать строго в этом режиме; "
+            "смена — только по команде владельца (`.clinerules` §2)." % mode,
+        ],
+    }
+    for i, key in enumerate(SECTION_KEYS, 1):
+        out.append("## %d. %s" % (i, SECTION_TITLES[key]))
+        out.extend(bodies[key])
+        out.append("")
+    return parse("\n".join(out))
 
 
 def counts(pkt):
@@ -192,26 +260,26 @@ def next_step(pkt):
     return ""
 
 
-def is_complete(pkt, require_marker=True):
+def is_complete(pkt):
     checked, unchecked = counts(pkt)
-    if checked == 0 or unchecked != 0:
-        return False
-    return bool(pkt.get("marker")) if require_marker else True
+    return checked > 0 and unchecked == 0
 
 
 def validate(pkt):
-    """Вернуть список отсутствующих/пустых обязательных частей."""
+    """Вернуть список отсутствующих/пустых обязательных частей (11 разделов + mode)."""
     missing = []
-    if not (pkt or {}).get("checklist"):
-        missing.append("checklist")
-    if not (pkt or {}).get("evidence"):
-        missing.append("evidence")
-    if not (pkt or {}).get("dead_ends"):
-        missing.append("dead_ends")
-    if not (pkt or {}).get("home_rules"):
-        missing.append("home_rules")
-    if not (pkt or {}).get("session"):
-        missing.append("session")
+    mode = ((pkt or {}).get("mode") or "").strip()
+    if not mode or not _MODE_VALUES.match(mode):
+        missing.append("mode")
+    by_key = {}
+    for sec in (pkt or {}).get("sections") or []:
+        key = sec.get("key")
+        if key and key not in by_key:
+            by_key[key] = sec
+    for key in SECTION_KEYS:
+        sec = by_key.get(key)
+        if sec is None or not any((ln or "").strip() for ln in (sec.get("lines") or [])):
+            missing.append(key)
     return missing
 
 
@@ -254,6 +322,7 @@ def main(argv=None):
     result = {
         "path": path,
         "title": pkt["title"],
+        "mode": pkt["mode"],
         "session": pkt["session"],
         "checked": checked,
         "unchecked": unchecked,

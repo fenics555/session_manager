@@ -15,12 +15,13 @@
 - `session_cli.py` — CLI-мост: `status`, `list`, `measure`, `handover`, `ack`, `health`; `--json`, `--processes`, `--paths`.
 - `session_api.py` / `session_api_adapter.py` — файловый API `api\in\*.json` → `api\out\*.json`, `build_api()`.
 - `session_engine.py` — Python-мост и текстовый формат вывода, тот же разбор данных, что CLI/API.
-- `core\breaker.py` — Circuit Breaker поколений: реальный прогресс (git/чек-лист/Evidence),
-  2 поколения без прогресса или 2 одинаковых сбоя → `dead_letter.flag` + `breaker_notice.log`.
-- `core\packet.py` — структурированный пакет передачи: `[ ] Чек-лист`, Evidence, Dead-ends,
-  Next, Pointers, стоп-маркер `<promise>COMPLETE</promise>` (parse/render/validate).
+- `core\breaker.py` — Circuit Breaker поколений: реальный прогресс (git / чек-лист / изменения
+  разделов 2, 5, 6 эстафеты), 2 поколения без прогресса или 2 одинаковых сбоя → `dead_letter.flag` + `breaker_notice.log`.
+- `core\packet.py` — пакет эстафеты по `IDE\SKILL_ide_handover.md` §3: 11 обязательных разделов
+  + поле `mode:` в шапке; parse/render (lossless: неизвестные разделы сохраняются) и validate.
 - `core\ralph_runner.py` — автономный внешний цикл `kilo.exe run --auto`: свежий процесс на шаг,
-  интеграция с `breaker.py` и `noga.py` (`--dry-run` без запуска LLM).
+  компактный промпт по `IDE\SKILL_ide_start_prompt.md` §7 со ссылками на закон и скиллы, `mode:` из
+  шапки эстафеты; интеграция с `breaker.py` и `noga.py` (`--dry-run` без запуска LLM).
 - `self_diag.py` — самодиагностика: lock-owner, `pid_alive`, целостность реестра, пороги `90/95`, `kilo.exe`, зависшие/мёртвые задачи, доступность путей.
 - `tests\` — канонизация, claim-очередь, shims, паттерны, SKILL_MAP ast, мосты и self-diag.
 
@@ -30,11 +31,11 @@
   прогноз шагов до 90%/95% перестал завышать.
 - `core\claim_queue.py` — `peek()` (read-only взгляд на задачу для готовой пары).
 - Auto-Handover (`core\loop_watch.py`): готовая пара = `ESTAFETA_<ТЕМА>.md` с точным
-  `session=<ses_>` + ACK-задача в `claim_queue`; запуск нового чистого окна по URI cold-start
-  (`uri_template` в `config\autohandover.json`, `windowId=_blank` — проба `D:\AI\PROBA\`);
-  дедуп по журналу урны ДО claim, `generation <= 3`, иначе `error/` + `dead_letter.flag` (пауза).
-  `enabled` включён владельцем, `mode` — `cli` (`kilo.exe run --auto`); GUI-впрыск
-  (`vscode_gui`) остаётся только ручным опциональным режимом.
+  `session=<ses_>` + ACK-задача в `claim_queue`; дедуп по журналу урны ДО claim,
+  `generation <= 3`, иначе `error/` + `dead_letter.flag` (пауза).
+  `enabled` включён владельцем, `mode` — `cli` (`kilo.exe run --auto`), `visible_console: false`;
+  legacy-поля `vscode_gui` (`code_exe`, `palette_command`, `gui_settle_sec`, `uri_template`)
+  из `config\autohandover.json` удалены (ручной GUI-режим берёт дефолты в `loop_watch.py`).
 - Дашборд витрины (порт 8765): маршрут `/api/sessions` (`tools\agent\web\routes_sessions.py`,
   только чтение реестра) + виджет «Живые окна» (полоска зелёная / жёлтая 82% / красная 90%,
   прогноз ходов, статус защиты). Пороги — из `config\key_rule.json`, в UI не дублируются.
