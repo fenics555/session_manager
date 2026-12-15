@@ -13,6 +13,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -53,6 +54,9 @@ _BREAKER_CONF = _breaker_config()
 MAX_NO_PROGRESS = _threshold(_BREAKER_CONF, "max_no_progress", "SESSION_MANAGER_BREAKER_NO_PROGRESS", 2)
 MAX_SAME_ERROR = _threshold(_BREAKER_CONF, "max_same_error", "SESSION_MANAGER_BREAKER_SAME_ERROR", 2)
 COOLDOWN_SEC = _threshold(_BREAKER_CONF, "cooldown_sec", "SESSION_MANAGER_BREAKER_COOLDOWN", 1800)
+# Пороги OpenHands stuck.py (15.12.2026): чередующаяся петля (6 шагов) и монолог без наблюдения.
+MAX_ALT_WINDOW = _threshold(_BREAKER_CONF, "alt_loop_steps", "SESSION_MANAGER_BREAKER_ALT_LOOP", 6)
+MAX_NO_OBS = _threshold(_BREAKER_CONF, "max_no_obs", "SESSION_MANAGER_BREAKER_NO_OBS", 3)
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -83,6 +87,9 @@ def blank_state():
         "opened_at": None,
         "total_opens": 0,
         "last_progress_generation": 0,
+        "sig_window": [],
+        "no_obs": 0,
+        "loop_start_idx": None,
         "updated_at": "",
     }
 
@@ -188,7 +195,13 @@ def gate(state, queue_root=None, now=None):
     return state, False
 
 
-def update(state, generation, progressed, error_signature=None, completed=False):
+def norm_key(t):
+    """Пид-независимый ключ шага (как `_eq_no_pid` в OpenHands): цифры -> `#`."""
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", str(t or "").lower())).strip()[:120]
+
+
+def update(state, generation, progressed, error_signature=None, completed=False,
+          call_key=None, observed=None):
     """Вернуть (new_state, decision): decision = {halt, progress, state, reason}."""
     state = dict(state)
     state["generation"] = int(generation)
@@ -224,6 +237,18 @@ def update(state, generation, progressed, error_signature=None, completed=False)
             state["state"] = HALF_OPEN
             state["last_reason"] = "no progress, monitoring"
 
+    loop_hit = False
+    if call_key is not None:
+        window = list(state.get("sig_window") or [])
+        window.append(norm_key(call_key))
+        state["sig_window"] = window[-MAX_ALT_WINDOW:]
+        w = state["sig_window"]
+        if len(w) >= MAX_ALT_WINDOW and w[0] != w[1] and all(w[i] == w[i % 2] for i in range(len(w))):
+            loop_hit = True
+            state["loop_start_idx"] = int(generation) - MAX_ALT_WINDOW + 1
+    if observed is not None:
+        state["no_obs"] = 0 if observed else int(state.get("no_obs") or 0) + 1
+
     halt = False
     reason = state.get("last_reason") or ""
     if int(state.get("no_progress") or 0) >= MAX_NO_PROGRESS:
@@ -233,6 +258,12 @@ def update(state, generation, progressed, error_signature=None, completed=False)
         halt = True
         reason = "same error in %d consecutive generations: %s" % (
             state["same_error"], state.get("last_error") or "?")
+    elif loop_hit:
+        halt = True
+        reason = "alternating loop A0=A2=A4 / A1=A3=A5 (window %d)" % MAX_ALT_WINDOW
+    elif int(state.get("no_obs") or 0) >= MAX_NO_OBS:
+        halt = True
+        reason = "no new observation in %d consecutive generations" % state["no_obs"]
 
     if halt:
         if state.get("state") != OPEN:

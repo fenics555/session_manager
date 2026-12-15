@@ -131,6 +131,9 @@ KEEP_DAYS = int(arg("--keep-days", "0")) or keep_days_file()
 WINDOW = int(arg("--window", WINDOW))
 TXT_WINDOW = int(arg("--txt-window", TXT_WINDOW))
 TXT_REPEAT = int(arg("--txt-repeat", TXT_REPEAT))
+# Пороги OpenHands stuck.py (15.12.2026): чередующаяся петля 6 шагов и монолог без наблюдения.
+ALT_PAIRS = int(arg("--alt-pairs", 3))
+NO_OBS = int(arg("--no-obs", 3))
 STALL_ENABLED = "--stall" in sys.argv
 SPIKE_ENABLED = "--spike" in sys.argv
 STALL_SEC = int(arg("--stall-sec", STALL_SEC))
@@ -268,6 +271,48 @@ def cycle_loop(calls):
     if tail[0] != tail[1] and tail == [tail[0], tail[1]] * CYCLE_PAIRS:
         return "%s<->%s" % (tail[0], tail[1])
     return None
+
+
+def norm_key(t):
+    """Пид-независимый ключ шага (как `_eq_no_pid` в OpenHands): цифры -> `#`."""
+    return re.sub(r"\d+", "#", norm(t))
+
+
+def alt_loop(calls, start_idx=0):
+    """Чередующаяся петля из 6 шагов (OpenHands stuck.py): A0=A2=A4 и A1=A3=A5, A != B.
+
+    Сравнение — по пид-независимому ключу. Возвращает (A, B, index старта петли) или None.
+    """
+    n = ALT_PAIRS * 2
+    if len(calls) < n:
+        return None
+    tail = calls[-n:]
+    keys = [norm_key(h) for h, _ in tail]
+    if keys[0] != keys[1] and all(keys[i] == keys[i % 2] for i in range(n)):
+        return keys[0], keys[1], len(calls) - n + start_idx
+    return None
+
+
+def no_observation_streak(msgs):
+    """Монолог без наблюдения: ≥ NO_OBS сообщений assistant подряд без наблюдений между ними.
+
+    Наблюдение — tool-результат (роль `tool`) или ответ системы/пользователя; tool_use в тексте
+    assistant тоже сбрасывает серию (шаг ждёт наблюдение, это не монолог)."""
+    streak = 0
+    best = 0
+    for m in msgs:
+        role = m.get("role")
+        if role == "assistant":
+            c = m.get("content")
+            has_tool = isinstance(c, list) and any(
+                isinstance(b, dict) and b.get("type") in ("tool_use", "tool_call") for b in c)
+            streak += 1
+            best = max(best, streak)
+            if has_tool:
+                streak = 0
+        else:
+            streak = 0
+    return best
 
 
 # 25.11.2026 (владелец): НОВЫЕ ПРИЗНАКИ из крах-скиллов (все — только ФАКТ, без рекомендаций).
@@ -442,6 +487,12 @@ def check(prev_size=None):
     cyc = cycle_loop(calls)
     if cyc:
         return (os.path.basename(s), CYCLE_PAIRS * 2, "CYCLE", True, "cycle-loop")
+    alt = alt_loop(calls)
+    if alt:
+        return (os.path.basename(s), ALT_PAIRS * 2, "ALT-CYCLE", True, "alt-loop")
+    obs = no_observation_streak(msgs)
+    if obs >= NO_OBS:
+        return (os.path.basename(s), obs, "MONOLOGUE", True, "no-observation")
     pl = pattern_loop(calls, msgs)
     if pl:
         return (os.path.basename(s), 2, pl[1], True, pl[0])
@@ -1008,6 +1059,8 @@ def emit(r):
         "plan-loop": "SKILL_crash_plan-loop-replan-no-exec", "migration": "SKILL_crash_searchcodebase-any-pattern-migration-marker",
         "path-guess": "crash_path-guessed-by-analogy", "buffer": "SKILL_crash_probe-buffer-swallows-output",
         "context-death": "SKILL_crash_cline_longsession_context_death",
+        # V241 Этап 3 (15.12.2026): пороги OpenHands stuck.py.
+        "alt-loop": "SKILL_crash_execution-loop", "no-observation": "crash_loop_perception",
     }
     skill = SKILL_MAP.get(r[4], "SKILL_crash_handling")
     # 26.11.2026: было "w" (перезапись) — второй сигнал затирал первый. Теперь append,
