@@ -140,11 +140,16 @@ def claim(task_id, max_gen=None):
             won = None
         else:
             dst = os.path.join(_dir("processing"), task_id + ".json")
-            try:
-                os.replace(src, dst)
-                won = dst
-            except OSError:
-                won = None
+            won = None
+            for _ in range(5):
+                try:
+                    os.replace(src, dst)
+                    won = dst
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    time.sleep(0.01)  # Windows: читатель ещё держит handle
     finally:
         _release_lock(lock, token)
     return won
