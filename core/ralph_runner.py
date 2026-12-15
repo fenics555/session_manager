@@ -34,6 +34,11 @@ CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 MAX_PROMPT_CHARS = 12000
 
 
+def resolve_visible(cfg, hidden):
+    """Видимость окна ноги: конфиг `visible_console` минус флаг --hidden."""
+    return bool(cfg.get("visible_console", True)) and not hidden
+
+
 def default_config():
     path = os.path.join(PARENT, "config", "autohandover.json")
     try:
@@ -73,6 +78,8 @@ def build_prompt(pkt, step, estafeta_path, workspace, leg, finalize=False):
         step_text = step
     prompt = "\n".join([
         "[START: dir=%s, mode=АВТОНОМНО] Эстафета: %s, шаг %d." % (workspace, os.path.basename(estafeta_path), leg),
+        packet_mod.start_block(workspace),
+        "",
         "Цель: %s" % (pkt.get("goal") or "-"),
         "Твой единственный шаг: %s" % (step_text or "-"),
         "",
@@ -145,6 +152,7 @@ def main(argv=None):
     ap.add_argument("--estafeta", required=True)
     ap.add_argument("--workspace", default=None)
     ap.add_argument("--max-legs", type=int, default=10)
+    ap.add_argument("--max-steps", type=int, default=None)
     ap.add_argument("--timeout-sec", type=int, default=1800)
     ap.add_argument("--session", default=None)
     ap.add_argument("--queue-root", default=None)
@@ -181,7 +189,7 @@ def main(argv=None):
     summary = _summary(estafeta=estafeta)
     code = 2
     finalize_used = False
-    for leg in range(1, max(1, args.max_legs) + 1):
+    for leg in range(1, max(1, args.max_steps or args.max_legs) + 1):
         before_pkt = _read_packet(estafeta)
         _, before_unchecked = packet_mod.counts(before_pkt)
         finalize = before_unchecked == 0 and not before_pkt.get("marker")
@@ -208,14 +216,20 @@ def main(argv=None):
             return 0
 
         before_git = breaker.git_snapshot(workspace)
-        result = run_leg(cmd, workspace, args.timeout_sec, visible=not args.hidden)
-        after_pkt = _read_packet(estafeta)
+        result = run_leg(cmd, workspace, args.timeout_sec, visible=resolve_visible(cfg, args.hidden))
+        try:
+            after_pkt = _read_packet(estafeta)
+        except Exception as exc:  # noqa: BLE001
+            summary["reason"] = "estafeta lost after leg %d: %s" % (leg, exc)
+            code = 4
+            break
         after_git = breaker.git_snapshot(workspace)
         _, after_unchecked = packet_mod.counts(after_pkt)
         evidence_added = len(after_pkt.get("evidence") or []) > len(before_pkt.get("evidence") or [])
         progressed = breaker.observe(before_git, after_git, before_unchecked, after_unchecked, evidence_added)
         error_sig = None if result["code"] == 0 else ("timeout" if result["timeout"] else "exit:%s" % result["code"])
-        state, decision = breaker.update(state, leg, progressed, error_sig)
+        state, decision = breaker.update(state, leg, progressed, error_sig,
+                                         completed=packet_mod.is_complete(after_pkt))
         breaker.save(state, os.path.join(queue_root, "breaker.json"))
         entry.update({"pid": result["pid"], "code": result["code"], "timeout": result["timeout"],
                       "seconds": result["seconds"], "progress": progressed,

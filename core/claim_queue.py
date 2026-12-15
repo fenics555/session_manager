@@ -113,8 +113,13 @@ def claim(task_id, max_gen=None):
     if not os.path.exists(src):
         return None
     try:
-        task = json.load(open(src, encoding="utf-8"))
+        with open(src, encoding="utf-8") as f:
+            task = json.load(f)
     except Exception:
+        try:
+            os.replace(src, os.path.join(_dir("error"), task_id + ".json"))
+        except OSError:
+            pass
         return None
     lock = os.path.join(_dir("processing"), task_id + ".lock")
     token = _acquire_lock(lock)

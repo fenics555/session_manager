@@ -8,6 +8,6 @@
   "code_exe": "D:\\AI\\VSCode\\Code.exe",
   "palette_command": "Kilo Code: New Task",
   "gui_settle_sec": 2.5,
-  "visible_console": true,
+  "visible_console": false,
   "uri_template": "vscode://kilocode.kilo-code/open?session={session}&windowId=_blank"
 }

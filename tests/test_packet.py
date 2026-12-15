@@ -26,6 +26,9 @@ INSTANCE: plm-upgrade
 session=ses_d8b1cc404ffef5Ptp0UPWmW7TL
 GOAL: закрыть все шаги
 
+## Главные правила дома (.clinerules)
+- читать закон перед работой; Z: не трогать
+
 ## [ ] Чек-лист
 - [x] шаг 1
 - [ ] шаг 2
@@ -60,6 +63,10 @@ ok(pkt2["evidence"] == pkt["evidence"], "render/parse: evidence")
 ok(pkt2["dead_ends"] == pkt["dead_ends"], "render/parse: dead-ends")
 ok(pkt2["next_steps"] == pkt["next_steps"], "render/parse: next")
 ok(packet.validate(pkt2) == [], "validate: полный пакет валиден")
+ok(pkt.get("home_rules") == ["читать закон перед работой; Z: не трогать"], "parse: секция правил дома")
+block = packet.start_block("D:\\AI")
+ok(packet.HOME_RULES_TITLE in block and "120 строк" in block and "КРАХ" in block and "Z:" in block,
+   "start_block: лимиты/триггер КРАХ/Z: в блоке")
 
 # complete только с маркером и закрытым чек-листом
 done = packet.parse(SAMPLE.replace("[ ] шаг 2", "[x] шаг 2").replace("[ ] шаг 3", "[x] шаг 3"))
@@ -73,9 +80,11 @@ thin = packet.blank()
 thin["checklist"] = [{"checked": False, "text": "x"}]
 missing = packet.validate(thin)
 ok("evidence" in missing and "dead_ends" in missing and "session" in missing, "validate: находит пропуски")
+ok("home_rules" in missing, "validate: стартовый блок правил обязателен")
 
 # new_packet + save/load
 fresh = packet.new_packet("T", "G", ["a", "b"], session="ses_abc")
+ok(fresh["home_rules"] == packet.HOME_RULES, "new_packet: обязательный блок правил дома")
 path = os.path.join(TEST_DIR, "e.md")
 packet.save(path, fresh)
 loaded = packet.load(path)

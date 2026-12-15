@@ -30,6 +30,24 @@ _SESSION = re.compile(r"session[=:]\s*(ses_[\w]+)")
 _INSTANCE = re.compile(r"^\s*INSTANCE:\s*(.+?)\s*$", re.M)
 _GOAL = re.compile(r"^\s*(?:GOAL|Цель)\s*[:=]\s*(.+?)\s*$", re.M | re.I)
 
+HOME_RULES_TITLE = "Главные правила дома (.clinerules)"
+HOME_RULES = [
+    "полный закон — D:\\AI\\.clinerules, карта скиллов — D:\\AI\\repo\\SKILL_index.md; язык чата — русский",
+    "перед чтением — разведка и только релевантное по карте; чтение ≤120 строк/ход, профильный скилл — 20–40 строк",
+    "правка редактором ≤5 КБ, insert_line запрещён; после каждой правки — проверка (Select-String)",
+    "при сбое/ошибке инструмента — строка «КРАХ — признак <kind>» в D:\\AI\\INBOX.md, дальше REVIVE по §5.1; неразобранную КРАХ не чистить",
+    "Z: не трогать; .clinerules и SKILL_*.md — только по прямому слову владельца",
+    "замер окна — только по IDE\\SKILL_ide_window_measure (своя сессия; ORDER BY time_updated DESC запрещён); каждый стоп — с футером [НОГА: …]",
+]
+
+
+def start_block(workspace=r"D:\AI"):
+    """Обязательный стартовый блок правил дома для каждой новой ноги."""
+    lines = ["## %s" % HOME_RULES_TITLE]
+    for rule in HOME_RULES:
+        lines.append("- " + rule)
+    return "\n".join(lines)
+
 
 def _kind(title):
     low = title.lower()
@@ -39,6 +57,8 @@ def _kind(title):
         return "evidence"
     if "dead" in low or "тупик" in low or "грабли" in low:
         return "dead_ends"
+    if "правила дома" in low or "home_rules" in low:
+        return "home_rules"
     if "next" in low or "следующие" in low or "шаги" in low:
         return "next_steps"
     if "pointers" in low or "указател" in low or "файлы" in low:
@@ -52,6 +72,7 @@ def blank():
         "instance": "",
         "session": "",
         "goal": "",
+        "home_rules": [],
         "checklist": [],
         "evidence": [],
         "dead_ends": [],
@@ -101,7 +122,7 @@ def parse(text):
                 pkt["checklist"].append({"checked": m.group(1).lower() == "x",
                                          "text": m.group(2).strip()})
                 continue
-        if current in ("evidence", "dead_ends", "next_steps", "pointers"):
+        if current in ("evidence", "dead_ends", "next_steps", "pointers", "home_rules"):
             m = _BULLET.match(line)
             value = (m.group(1) if m else line).strip()
             if value:
@@ -118,6 +139,10 @@ def render(pkt):
         out.append("session=%s" % pkt["session"])
     if pkt.get("goal"):
         out.append("GOAL: %s" % pkt["goal"])
+    if pkt.get("home_rules"):
+        out += ["", "## %s" % HOME_RULES_TITLE]
+        for line in pkt["home_rules"]:
+            out.append("- %s" % line)
     out += ["", "## [ ] %s" % SECTION_CHECKLIST]
     for item in pkt.get("checklist") or []:
         out.append("- [%s] %s" % ("x" if item.get("checked") else " ", item.get("text") or ""))
@@ -148,6 +173,7 @@ def new_packet(title, goal, steps, session="", instance=""):
         "session": session,
         "instance": instance,
         "checklist": [{"checked": False, "text": s} for s in (steps or [])],
+        "home_rules": list(HOME_RULES),
         "sections": ["checklist", "evidence", "dead_ends"],
     })
     return pkt
@@ -182,6 +208,8 @@ def validate(pkt):
         missing.append("evidence")
     if not (pkt or {}).get("dead_ends"):
         missing.append("dead_ends")
+    if not (pkt or {}).get("home_rules"):
+        missing.append("home_rules")
     if not (pkt or {}).get("session"):
         missing.append("session")
     return missing
