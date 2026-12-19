@@ -8,11 +8,12 @@
   "class": "Р",
   "readme": "README.md",
   "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--dry-run] [--stall] [--spike]",
-          "python -X utf8 session_cli.py <status|list|measure|handover|ack|health|handover_emit|ralph_trigger|breaker_check> [--json]"],
+          "python -X utf8 session_cli.py <status|list|measure|handover|ack|health|handover_emit|ralph_trigger|breaker_check> [--json]",
+          "python -X utf8 auto_handover.py --estafeta <путь> --topic \"<тема>\" [--dry-run] [--json] [--force] [--visible] [--owner-ack]"],
   "commands": ["status", "list", "measure", "handover", "ack", "health",
                "handover_emit", "ralph_trigger", "breaker_check", "schema", "ping"],
   "inputs": [
-    {"name": "key_rule", "type": "path", "default": "config\\key_rule.json", "desc": "дом канонизации и bands(limit) (ге262144: 90/95)"},
+    {"name": "key_rule", "type": "path", "default": "config\\key_rule.json", "desc": "дом канонизации и bands(limit) (единственные пороги: green_max < downshift < handover < stop < compress)"},
     {"name": "registry", "type": "path", "default": "D:\\AI\\log\\urn\\cline\\sessions_registry.json", "desc": "реестр, моно-писатель — этот инструмент"},
     {"name": "inbox_dir", "type": "path", "default": "D:\\AI\\log\\urn\\cline", "desc": "персональные inbox_<ses_>.md"},
     {"name": "queue", "type": "path", "default": "queue\\", "desc": "файл-очередь claim (только локальный том D:)"},
@@ -20,7 +21,9 @@
     {"name": "lock", "type": "path", "default": "D:\\AI\\log\\urn\\cline\\loop_watch.lock", "desc": "единственный экземпляр (handle-based pid_alive, OpenProcess)"},
     {"name": "provider", "type": "str", "default": "auto", "desc": "автовыбор провайдера: kilo (kilo.db + kilo.exe) или cline (globalStorage saoudrizwan.claude-dev tasks); env SESSION_MANAGER_PROVIDER"}
   ],
-  "outputs": {"journal": "D:\\AI\\log\\urn\\cline\\loop_watch_handover.json", "log": "D:\\AI\\log\\urn\\cline\\loop_watch_console.log"},
+  "outputs": {"journal": "D:\\AI\\log\\urn\\cline\\loop_watch_handover.json", "log": "D:\\AI\\log\\urn\\cline\\loop_watch_console.log",
+              "handover_log": "D:\\AI\\log\\urn\\session_manager\\handover.log",
+              "handover_state": "D:\\AI\\log\\urn\\session_manager\\handover.state.json"},
   "settings": "config\\autohandover.json",
   "deps": [],
   "approval": false

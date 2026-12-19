@@ -3,13 +3,14 @@
 Ссылки на закон (не пересказ): `.clinerules` §КРАСНЫЕ ЛИНИИ, §5; профильные скиллы —
 `CORE\SKILL_core_watchdog_inbox.md`, `IDE\SKILL_ide_noga_health.md`, `IDE\SKILL_ide_window_measure.md`,
 `IDE\SKILL_ide_handover.md`. Паспорт: `tool.json`. Дом чисел окон: `config\key_rule.json`
-(ge_262144: downshift 82 / стоп 90 — единственный дом чисел `config\key_rule.json`).
+(единственный дом чисел; порядок зон — `IDE\SKILL_ide_noga_health.md` §2.1).
 
 ## Состав
 - `core\loop_watch.py` — сторож (монописатель реестра; lock вне каталога — `log\urn\cline`;
   `pid_alive` handle-based OpenProcess).
 - `core\claim_queue.py` — атомарная очередь эстафет: put через `O_CREAT|O_EXCL`, claim через
   `os.rename` (один том `D:`), `MAX_GENERATIONS=3` → `error/` + `dead_letter.flag` (пауза для владельца).
+- `auto_handover.py` — 1-командная автоэстафета (V1, 19.12.2026): `--estafeta <путь> --topic "<тема>" [--dry-run] [--json] [--force] [--visible] [--owner-ack]`; проверяет файл (не пустой, 11 разделов, свежесть), строит короткий русский стартовый промпт, открывает новое чистое окно Kilo (проверенный путь дома: `Code.exe --new-window` + палитра + вставка буфером + Enter; фолбэк `cli_open` `kilo.exe run --auto`, затем URI), пишет `log\urn\session_manager\handover.log` + `handover.state.json` (анти-цикл ≤3 по теме; паузу снимает только владелец `--owner-ack`); подтверждение приёма — по `kilo.db` (`mode=ro`). Регламент — `IDE\SKILL_ide_handover.md` §3.1.
 - `noga.py` — замер окна Kilo; путь `key_rule` — параметр (`--key-rule`/`SESSION_MANAGER_KEY_RULE`).
 - `launch.bat` — единственный launch-origin (ASCII, скрытный запуск по `Python\SKILL_python_hidden_run.md` §3).
 - `session_cli.py` — CLI-мост: `status`, `list`, `measure`, `handover`, `ack`, `health`; `--json`, `--processes`, `--paths`.
@@ -24,7 +25,7 @@
 - `core\ralph_runner.py` — автономный внешний цикл `kilo.exe run --auto`: свежий процесс на шаг,
   компактный промпт по `IDE\SKILL_ide_start_prompt.md` §7 со ссылками на закон и скиллы, `mode:` из
   шапки эстафеты; интеграция с `breaker.py` и `noga.py` (`--dry-run` без запуска LLM).
-- `self_diag.py` — самодиагностика: lock-owner, `pid_alive`, целостность реестра, пороги `90/95`, `kilo.exe`, зависшие/мёртвые задачи, доступность путей.
+- `self_diag.py` — самодиагностика: lock-owner, `pid_alive`, целостность реестра, пороги (порядок `downshift < handover < stop < compress` только из `config\key_rule.json`), `kilo.exe`, зависшие/мёртвые задачи, доступность путей.
 - `tests\` — канонизация, claim-очередь, shims, паттерны, SKILL_MAP ast, мосты и self-diag.
 
 ## Этап 3 (12.12.2026)
