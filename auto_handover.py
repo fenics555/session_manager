@@ -4,6 +4,7 @@ r"""AUTO_HANDOVER — 1-командная автономная эстафета
 85 жёсткий стоп сторожа, 88 — внутреннее автосжатие Kilo. Чисел здесь нет.
 Лог: D:\AI\log\urn\session_manager\handover.log
 Анти-цикл: D:\AI\log\urn\session_manager\handover.state.json (не более 3 подряд по теме).
+Lock: D:\AI\log\urn\session_manager\auto_handover.lock (файловый lock, cooldown 30 с).
 
 Вызов: python auto_handover.py --estafeta <путь.md> --topic "<тема>" [--dry-run]
 """
@@ -31,6 +32,9 @@ EXIT_OK = 0
 EXIT_VALIDATE = 2
 EXIT_GUARD = 3
 EXIT_OPEN = 4
+
+LOCK_NAME = "auto_handover.lock"
+LOCK_COOLDOWN_SEC = 30
 
 
 def conf():
@@ -60,6 +64,56 @@ def state_save(path, st):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(st, f, ensure_ascii=False)
     os.replace(tmp, path)
+
+
+def lock_path(c):
+    state = c.get("state") or r"D:\AI\log\urn\session_manager\handover.state.json"
+    return os.path.join(os.path.dirname(state), LOCK_NAME)
+
+
+def acquire_lock(c, topic):
+    path = lock_path(c)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    def create():
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return None
+        try:
+            body = json.dumps({
+                "pid": os.getpid(),
+                "topic": topic,
+                "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "lock_file": path,
+                "cooldown_sec": LOCK_COOLDOWN_SEC,
+            }, ensure_ascii=False)
+            os.write(fd, body.encode("utf-8"))
+        finally:
+            os.close(fd)
+        log_line(c, "LOCK | тема %s | %s | cooldown %d с" % (topic, path, LOCK_COOLDOWN_SEC))
+        return path
+
+    created = create()
+    if created:
+        return created
+
+    age = time.time() - os.path.getmtime(path)
+    if age <= LOCK_COOLDOWN_SEC:
+        log_line(c, "ЗАЩИТА | тема %s | lock активен: %s (%d с, cooldown %d с)" % (
+            topic, path, int(age), LOCK_COOLDOWN_SEC))
+        return None
+
+    try:
+        os.remove(path)
+    except OSError:
+        log_line(c, "ЗАЩИТА | тема %s | lock удалён не был: %s" % (topic, path))
+        return None
+    created = create()
+    if not created:
+        log_line(c, "ЗАЩИТА | тема %s | гонка по lock: %s" % (topic, path))
+        return None
+    return created
 
 
 def validate(path, c):
@@ -216,6 +270,10 @@ def main(argv=None):
         log_line(c, "DRY-RUN | тема %s | ses %s | gen %s | файл %s" % (topic, sid, t.get("count"), a.estafeta))
         print(prompt)
         return EXIT_OK
+
+    lockp = acquire_lock(c, topic)
+    if not lockp:
+        return EXIT_GUARD
 
     t0 = time.time()
     uri = lw.launch_handover(sid, prompt, a.estafeta, conf=run)
