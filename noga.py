@@ -166,7 +166,7 @@ def control_line(r=None, paths=None, sid=None, hint=None, registry_path=None, qu
     band = r.get("band") or {}
     forecast = r.get("forecast") or {}
     pct = int(float(r.get("pct") or 0))
-    stop = int(band.get("stop") or 90)
+    stop = int(band.get("stop") or 85)
     steps = forecast.get("steps_to_stop")
     if steps is None:
         steps = "н/д"
@@ -279,10 +279,13 @@ def print_human(r):
     elif r.get("band"):
         b = r.get("band") or {}
         f = r.get("forecast") or {}
-        print("session=%s src=%s used=%s limit=%s pct=%s downshift %s%% / stop %s%% status=%s measured_at=%s | rate ~%s tok/шаг | прогноз: до downshift %s шагов, до стоп %s шагов" % (
+        hand = b.get("handover") or b.get("downshift")
+        hv = f.get("steps_to_handover") if f else None
+        print("session=%s src=%s used=%s limit=%s pct=%s подготовка %s%% / автоэстафета %s%% / стоп %s%% status=%s measured_at=%s | rate ~%s tok/шаг | прогноз: до подготовки %s шагов, до автоэстафеты %s шагов, до стоп %s шагов" % (
             r.get("session_id"), r.get("src"), r.get("used"), r.get("den"), r.get("pct"),
-            b.get("downshift"), b.get("stop"), r.get("status"), r.get("measured_at"), r.get("rate"),
+            b.get("downshift"), hand, b.get("stop"), r.get("status"), r.get("measured_at"), r.get("rate"),
             f.get("steps_to_downshift") if f else "н/д",
+            hv if hv is not None else "н/д",
             f.get("steps_to_stop") if f else "н/д",
         ))
     else:

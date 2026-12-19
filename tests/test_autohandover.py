@@ -41,7 +41,7 @@ else:
 cq.put({"task_id": "ses_testpair", "session": "ses_testpair", "file": est})
 uri = "vscode://kilocode.kilo-code/open?session=ses_testpair&windowId=_blank"
 CONF_CLI = dict(CONF)
-CONF_CLI["cli"] = r"D:\AI\vscode_ext\kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe"
+CONF_CLI["cli"] = lw.handover_conf().get("cli")  # путь kilo.exe — только из конфига (дом)
 got = lw.scan_ready_pairs(dry=True, conf=CONF_CLI, estafeta_dir=lw.HANDOVER_DIR)
 if got != [uri]:
     print("FAIL: cli dry (без Popen) должен дать URI cold-start:", got)

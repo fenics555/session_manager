@@ -38,8 +38,9 @@ PROBE_TIMEOUT = 1.5
 # PLAN_LOOP_WATCH_UPGRADE Этап 1–2 (08.12.2026): Kilo-контур, строго mode=ro.
 KILO_DB = r"C:\Users\User\.local\share\kilo\kilo.db"
 KILO_LIMIT_DEFAULT = 262144   # limit.context из C:\Users\User\.config\kilo\kilo.jsonc
-PCT_DOWNSHIFT = 70            # .clinerules §2.1 / SKILL_noga_health.md §2.1
-PCT_STOP = 80
+PCT_DOWNSHIFT = 78            # .clinerules §2.1 / SKILL_ide_noga_health.md §2.1 (подготовка эстафеты)
+PCT_HANDOVER = 82             # критический порог автоэстафеты — вызов auto_handover.py
+PCT_STOP = 85                 # жёсткий стоп сторожа (запас до автосжатия Kilo на 88%)
 # 23.11.2026: АВТОУДАЛЕНИЕ ПО ВРЕМЕНИ (не кнопкой). Срок — из дома: D:\AI\log\retention.json,
 #   ключ "urn" (сигналы лежат в urn-папке: log\urn\cline\). По умолчанию 14 дней.
 RETENTION_FILE = r"D:\AI\log\retention.json"
@@ -792,16 +793,19 @@ def _pid_of(hwnd):
 
 def _window_elevated(pid):
     k32, adv = ctypes.windll.kernel32, ctypes.windll.advapi32
+    k32.OpenProcess.restype = ctypes.c_void_p
+    adv.OpenProcessToken.restype = ctypes.c_bool
+    adv.GetTokenInformation.restype = ctypes.c_bool
     h = k32.OpenProcess(PROCESS_QUERY_LIMITED, False, int(pid))
     if not h:
         return None
     try:
-        tok = ctypes.c_void_p()
-        if not adv.OpenProcessToken(int(h), TOKEN_QUERY, ctypes.byref(tok)):
+        tok = ctypes.c_void_p(0)
+        if not adv.OpenProcessToken(h, TOKEN_QUERY, ctypes.byref(tok)):
             return True  # токен чужого elevated-процесса не открывается — это и есть UIPI-блок
         info = ctypes.c_uint32(0)
         size = ctypes.c_uint32(4)
-        if adv.GetTokenInformation(int(tok), TOKEN_ELEVATION, ctypes.byref(info), 4, ctypes.byref(size)):
+        if adv.GetTokenInformation(tok, TOKEN_ELEVATION, ctypes.byref(info), 4, ctypes.byref(size)):
             return bool(info.value)
         return None
     finally:
@@ -896,6 +900,8 @@ def gui_open(c, prompt, title, dry=None):
             break
         time.sleep(0.5)
     if not hwnd:
+        if c.get("gui_new_window_only"):
+            return "error: новое окно не создано за %s с (new-window-only)" % wait
         existing = _code_window_titles()
         if not existing:
             return "error: окно VS Code не найдено"
@@ -949,8 +955,10 @@ def launch_handover(sid, prompt, pfile, dry=None, conf=None):
     inbox_write("[ЭСТАФЕТА] URI: %s | gen %d | файл: %s\n" % (uri, gen, os.path.basename(pfile)), sid)
     mode = c.get("mode") or "cli"
     if mode == "vscode_gui":
-        gui_prompt = "[START: dir=%s, mode=ПОШАГОВО] Прими эстафету %s и продолжай." % (
-            c.get("workspace") or r"D:\AI", pfile)
+        # Пропуск готового стартового промпта (auto_handover.py); иначе — формат владельца 14.12.2026.
+        gui_prompt = prompt if (prompt or "").startswith("[START:") else (
+            "[START: dir=%s, mode=ПОШАГОВО] Прими эстафету %s и продолжай." % (
+                c.get("workspace") or r"D:\AI", pfile))
         res = gui_open(c, gui_prompt, os.path.basename(pfile), dry)
         # 14.12.2026 (владелец): причину отказа — честно в inbox_<ses_>.md; эстафета не теряется:
         # фолбэк — проверенный cli_open (kilo.exe run --auto, CREATE_NEW_CONSOLE), и только затем URI.
@@ -1266,7 +1274,7 @@ def canonize(text):
 def bands_for_limit(limit):
     bands = key_rule().get("bands") or {}
     key = "ge_262144" if limit and limit >= 262144 else "le_131072"
-    return bands.get(key) or {"green_max": 45, "downshift": 70, "stop": 80}
+    return bands.get(key) or {"green_max": 45, "downshift": 78, "handover": 82, "stop": 85, "compress": 88}
 
 
 def ts_iso(ms):
@@ -1589,10 +1597,13 @@ def kilo_pass(last):
             reg[sid]["provider"] = prov.name if prov else "kilo"
             if pct < b["downshift"]:
                 continue
-            zone = "СТОП" if pct > b["stop"] else "downshift"
+            handover_pct = int(b.get("handover") or 0)
+            zone = "СТОП" if pct > b["stop"] else ("КРИТИЧЕСКАЯ" if handover_pct and pct >= handover_pct else "downshift")
             reg[sid]["zone"] = zone
-            once(state, "root|" + sid, pct, "[ОКНО %d%% | Задача: %s | dir: %s | %s]" % (pct, title or sid, directory, zone), sid)
-            if zone == "СТОП" and handover_enabled() and upd >= now - ACTIVE_SEC * 1000:
+            hint = " — вызови auto_handover.py и остановись" if zone == "КРИТИЧЕСКАЯ" else ""
+            once(state, "root|" + sid, pct,
+                 "[ОКНО %d%% | Задача: %s | dir: %s | %s%s]" % (pct, title or sid, directory, zone, hint), sid)
+            if handover_enabled() and upd >= now - ACTIVE_SEC * 1000:
                 pfile, prompt = estafeta_prompt(sid)
                 if prompt:
                     launch_handover(sid, prompt, pfile)
@@ -1672,11 +1683,13 @@ def cline_window(last):
         pct = int((lm.get("inputTokens") or 0) * 100 / ctx)
         if pct < b["downshift"]:
             return
-        zone = "СТОП" if pct > b["stop"] else "downshift"
+        handover_pct = int(b.get("handover") or 0)
+        zone = "СТОП" if pct > b["stop"] else ("КРИТИЧЕСКАЯ" if handover_pct and pct >= handover_pct else "downshift")
         apx = " approx" if NEWEST_APPROX else ""  # max(getmtime) — только наблюдение сторожа, пометка approx
+        hint = " — вызови auto_handover.py и остановись" if zone == "КРИТИЧЕСКАЯ" else ""
         once(last.setdefault("state", {}), "cline|" + name, pct,
-            "[ОКНО %d%% | Задача: %s | Cline | %s%s]" % (pct, cline_title(name), zone, apx), name)
-        if zone == "СТОП" and handover_enabled():
+            "[ОКНО %d%% | Задача: %s | Cline | %s%s%s]" % (pct, cline_title(name), zone, hint, apx), name)
+        if handover_enabled():
             pfile, prompt = estafeta_prompt()
             if prompt:
                 launch_handover(name, prompt, pfile)

@@ -65,7 +65,8 @@ json.dump({"canonicalization": {"fields": [
     "norm_fragment", "canon", "instance", "kind", "sid", "status",
     "created_at", "last_seen", "supersedes", "measured_at"
 ], "statuses": ["active", "idle", "acked", "archived"]},
-    "bands": {"ge_262144": {"green_max": 45, "downshift": 82, "stop": 90}}},
+    "bands": {"ge_262144": {"green_max": 45, "downshift": 78, "handover": 82, "stop": 85, "compress": 88},
+              "le_131072": {"green_max": 45, "downshift": 78, "handover": 82, "stop": 85, "compress": 88}}},
     open(paths["key_rule"], "w", encoding="utf-8"), ensure_ascii=False)
 json.dump({"writer": "loop_watch (mono-writer)", "written_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     "entries": [{"norm_fragment": "a", "canon": "b", "instance": "i", "kind": "root",

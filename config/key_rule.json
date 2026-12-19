@@ -1,7 +1,8 @@
 {
   "file": "key_rule.json",
   "version": "1.1",
-  "date": "2026-12-12",
+  "date": "2026-12-19",
+  "zones_note": "единные пороги для обоих окон: 45 зелёная, 78 подготовка эстафеты, 82 критический порог автоэстафеты (вызов auto_handover.py), 85 жёсткий стоп сторожа; автосжатие Kilo — 88%, запас 3%",
   "source": "итог 25-раундового консилиума по узлу ses_ + сторож + Kilo/Cline (слово владельца §4.10/§4.1, 10.12.2026)",
   "home_of": [
     "канонизация первого промпта",
@@ -58,13 +59,17 @@
   "bands": {
     "le_131072": {
       "green_max": 45,
-      "downshift": 70,
-      "stop": 80
+      "downshift": 78,
+      "handover": 82,
+      "stop": 85,
+      "compress": 88
     },
     "ge_262144": {
       "green_max": 45,
-      "downshift": 82,
-      "stop": 90
+      "downshift": 78,
+      "handover": 82,
+      "stop": 85,
+      "compress": 88
     },
     "counter_fallback": {
       "attention": 40,

@@ -338,7 +338,7 @@ def test_phase2_double_crisis():
     inbox = os.path.join(p["inbox_dir"], "inbox_%s.md" % sid)
     text = open(inbox, encoding="utf-8").read() if os.path.exists(inbox) else ""
     lines = [x for x in text.splitlines() if x.strip()]
-    check("crisis_window_line", "83%" in text and "downshift" in text, "text=%s" % text[:180])
+    check("crisis_window_line", "83%" in text and "КРИТИЧЕСКАЯ" in text and "auto_handover.py" in text, "text=%s" % text[:180])
     check("crisis_retry_line", "RETRY-GUARD" in text, "text=%s" % text[:180])
     check("crisis_no_spam", len(lines) <= 3 and "tool-loop" in text, "lines=%s" % lines)
     check("crisis_no_deadlock", bool(last.get("state")) and len(lines) <= 3, "state=%s lines=%s" % (str(last.get("state"))[:120], lines))
@@ -415,7 +415,9 @@ def test_phase3_generation_and_route():
     check("phase3_incoming_clean", all(len(os.listdir(os.path.join(p["queue"], s))) == 0 for s in ("incoming", "processing")), "incoming=%s processing=%s" % (str(os.listdir(os.path.join(p["queue"], "incoming")))[:120], str(os.listdir(os.path.join(p["queue"], "processing")))[:120]))
     route_results = [x for x in seen if x[0] == "route_sessions"]
     check("phase3_route_poll", len(route_results) == 2 and all((x[1] or {}).get("ok") for x in route_results), "route=%s" % str(route_results)[:1000])
-    check("phase3_route_thresholds", all((x[1] or {}).get("thresholds") == {"downshift": 82, "stop": 90} for x in route_results), "route=%s" % str(route_results)[:1000])
+    exp_band = (json.load(open(p["key_rule"], encoding="utf-8")).get("bands") or {}).get("ge_262144") or {}
+    exp_th = {"downshift": exp_band.get("downshift"), "stop": exp_band.get("stop")}
+    check("phase3_route_thresholds", all((x[1] or {}).get("thresholds") == exp_th for x in route_results), "route=%s" % str(route_results)[:1000])
 
 
 def main():

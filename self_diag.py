@@ -174,7 +174,10 @@ def health(paths=None, processes=None):
 
     bands = kr.get("bands") or {}
     ge = bands.get("ge_262144") or {}
-    add("thresholds", ge.get("downshift") == 82 and ge.get("stop") == 90, {"ge_262144": ge})
+    le = bands.get("le_131072") or {}
+    ok_t = bool(ge) and ge.get("downshift") and ge.get("handover") and ge.get("stop") and ge.get("compress") \
+        and ge.get("downshift") < ge.get("handover") < ge.get("stop") < ge.get("compress")
+    add("thresholds", ok_t, {"ge_262144": ge, "le_131072": le})
 
     cfg = read_json(paths.get("autohandover"), {})
     exe = cfg.get("cli") or ""

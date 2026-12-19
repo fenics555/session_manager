@@ -30,10 +30,10 @@ b1 = lw.bands_for_limit(131072)
 b2 = lw.bands_for_limit(262144)
 print("bands le_131072:", json.dumps(b1, ensure_ascii=False))
 print("bands ge_262144:", json.dumps(b2, ensure_ascii=False))
-if b1 != {"green_max": 45, "downshift": 70, "stop": 80}:
+if b1 != {"green_max": 45, "downshift": 78, "handover": 82, "stop": 85, "compress": 88}:
     print("FAIL bands le_131072")
     fails += 1
-if b2 != {"green_max": 45, "downshift": 82, "stop": 90}:
+if b2 != {"green_max": 45, "downshift": 78, "handover": 82, "stop": 85, "compress": 88}:
     print("FAIL bands ge_262144")
     fails += 1
 

@@ -81,13 +81,15 @@ else:
         print("FAIL: цвета полоски", colors)
         fails += 1
     else:
-        print("OK   green/yellow(82)/red(90) из key_rule.json")
+        print("OK   green/yellow(78)/red(85) из key_rule.json")
     th = h.body.get("thresholds") or {}
-    if th.get("downshift") != 82 or th.get("stop") != 90:
+    kr = json.load(open(r"D:\AI\tools\session_manager\config\key_rule.json", encoding="utf-8"))
+    exp = kr["bands"]["ge_262144"]
+    if th.get("downshift") != exp["downshift"] or th.get("stop") != exp["stop"]:
         print("FAIL: пороги не из key_rule.json:", th)
         fails += 1
     else:
-        print("OK   пороги взяты из key_rule.json (82/90)")
+        print("OK   пороги взяты из key_rule.json (%s/%s)" % (exp["downshift"], exp["stop"]))
     if (h.body["items"][0].get("steps_to_downshift") != 3 or h.body["items"][0].get("protection") != "forecast"):
         print("FAIL: прогноз/защита не в ответе:", h.body["items"][0])
         fails += 1

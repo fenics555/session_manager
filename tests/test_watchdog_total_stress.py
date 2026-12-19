@@ -193,7 +193,8 @@ def test_parallel_windows():
     check("single_active", res_single.get("session_id") == "ses_single" and res_single.get("status") == "OK_FROM_REGISTRY", "result=%s" % res_single)
 
     control = noga.control_line(res_single, paths=paths)
-    check("control_line", control.startswith("Контроль сессий:") and "до 90%" in control, "control=%s" % control)
+    exp_band = (json.load(open(paths["key_rule"], encoding="utf-8")).get("bands") or {}).get("ge_262144") or {}
+    check("control_line", control.startswith("Контроль сессий:") and ("до %s%%" % exp_band.get("stop")) in control, "control=%s" % control)
 
     roots = [
         {"sid": "ses_a", "kind": "root", "status": "active", "last_seen": now, "canon": "test-a", "instance": "INSTANCE:test-a"},

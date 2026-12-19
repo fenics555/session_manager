@@ -10,7 +10,11 @@ def forecast(used, den, rate, band):
         return None
     to_down = (den * band["downshift"] / 100.0 - used) / rate
     to_stop = (den * band["stop"] / 100.0 - used) / rate
-    return {"rate": rate, "steps_to_downshift": int(to_down), "steps_to_stop": int(to_stop)}
+    out = {"rate": rate, "steps_to_downshift": int(to_down), "steps_to_stop": int(to_stop)}
+    handover = band.get("handover")
+    if handover:
+        out["steps_to_handover"] = int((den * handover / 100.0 - used) / rate)
+    return out
 
 
 def retry_guard(calls, consec=CONSEC_ERRORS):
@@ -47,13 +51,17 @@ def step_rate(series, window=STEP_WINDOW, warmup=WARMUP_STEPS):
 
 def zone(pct, band):
     # Зоны по IDE\SKILL_ide_noga_health.md §2.1; числа — только из bands(key_rule.json).
+    # 78 — подготовка (ОРАНЖЕВАЯ), 82 — критический порог автоэстафеты (КРИТИЧЕСКАЯ), 85 — стоп (КРАСНАЯ).
     if not band or pct is None:
         return ""
     green = int(band.get("green_max") or 0)
     down = int(band.get("downshift") or 0)
+    handover = int(band.get("handover") or 0)
     stop = int(band.get("stop") or 0)
     if pct > stop:
         return "КРАСНАЯ"
+    if handover and pct >= handover:
+        return "КРИТИЧЕСКАЯ"
     if pct >= down:
         return "ОРАНЖЕВАЯ"
     if pct > green:
