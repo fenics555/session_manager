@@ -89,7 +89,7 @@ def build_prompt(topic, path, mode, marker=""):
     plan = os.path.join(r"D:\AI\ЭСТАФЕТЫ", "PLAN_%s.md" % topic)
     lines = [
         "[START: dir=%s, mode=%s]" % (topic, mode or "ПОШАГОВО"),
-        "Прими эстафету из %s и продолжай по плану %s" % (path, plan if os.path.exists(plan) else "плана темы (PLAN_%s.md нет)" % topic),
+        "Прими эстафету из %s и продолжай по %s" % (path, plan if os.path.exists(plan) else "плану темы (PLAN_%s.md нет)" % topic),
         "Режим: %s — не менять без команды владельца; первое чтение — раздел 1 эстафеты по карте %s" % (
             mode or "ПОШАГОВО", r"D:\AI\repo\SKILL_index.md"),
     ]
