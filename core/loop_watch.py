@@ -143,10 +143,11 @@ ACTIVE_SEC = int(arg("--active-sec", ACTIVE_SEC))
 SPIKE_BYTES = int(arg("--spike-bytes", SPIKE_BYTES))
 PREV_SIZE = arg("--prev-size")
 PROBE_REACHABLE = arg("--probe-reachable")
-# PLAN_LOOP_WATCH_UPGRADE Этап 4 (08.12.2026): авто-передача эстафеты — по умолчанию ВЫКЛ
-# (нужен флаг --autohandover или конфиг). Кириллица в код не входит: маркер — ASCII-safe ниже.
+# PLAN_LOOP_WATCH_UPGRADE Этап 4 (08.12.2026): авто-передача эстафеты — по умолчанию ВКЛ
+# (слово владельца 20.12.2026): снимается --no-autohandover или config {"enabled": false}.
+# --autohandover остаётся явным включением. Кириллица в код не входит: маркер — ASCII-safe ниже.
 DRY_RUN = "--dry-run" in sys.argv
-AUTOHANDOVER = "--autohandover" in sys.argv
+AUTOHANDOVER = "--no-autohandover" not in sys.argv
 HOME = r"D:\AI\tools\session_manager"
 HANDOVER_CONF = arg("--autohandover-conf", os.path.join(HOME, "config", "autohandover.json"))
 HANDOVER_DIR = arg("--estafeta-dir", r"D:\AI\ЭСТАФЕТЫ")
@@ -541,12 +542,12 @@ def sub_verdict(con, sid):
     return "hang" if last_type == "tool" else "completed"
 
 def handover_enabled():
-    if AUTOHANDOVER:
-        return True
-    try:
-        return bool((json.load(open(HANDOVER_CONF, encoding="utf-8")) or {}).get("enabled"))
-    except Exception:
+    if not AUTOHANDOVER:
         return False
+    try:
+        return bool((json.load(open(HANDOVER_CONF, encoding="utf-8")) or {}).get("enabled", True))
+    except Exception:
+        return True
 
 def find_launcher():
     # Этап 4 усил. (владелец, 08.12.2026): поиск запуска не только по PATH — стандартные пути установки.

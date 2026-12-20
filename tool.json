@@ -7,7 +7,7 @@
   "needs_creo": false,
   "class": "Р",
   "readme": "README.md",
-  "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--dry-run] [--stall] [--spike]",
+  "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--no-autohandover] [--dry-run] [--stall] [--spike]",
           "python -X utf8 session_cli.py <status|list|measure|handover|ack|health|handover_emit|ralph_trigger|breaker_check> [--json]",
           "python -X utf8 auto_handover.py --estafeta <путь> --topic \"<тема>\" [--dry-run] [--json] [--force] [--visible] [--owner-ack]"],
   "commands": ["status", "list", "measure", "handover", "ack", "health",
