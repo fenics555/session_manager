@@ -1,3 +1,6 @@
+import hashlib
+import unicodedata
+
 CONSEC_ERRORS = 3
 IDLE_MIN_CALLS = 6
 IDLE_TEXT_AGE_SEC = 120
@@ -74,3 +77,46 @@ def supersede(prev, sid, canon):
         if e.get("canon") == canon and e.get("sid") != sid and e.get("status") != "archived":
             return e.get("sid")
     return None
+
+
+def canonize_key(text, kr):
+    # Дом формулы — config/key_rule.json. Слово владельца 22.12.2026 (В1): маяк
+    # "[START: …]" из канонизации исключён; ключ — по строке ТЕМА:, иначе — по
+    # содержимому после маяка; instance = хеш полного norm_fragment (параллельные
+    # ноги с одинаковым dir=FIX_* больше не сталкиваются). Без маяка — прежнее поведение.
+    kr = kr or {}
+    t = str(text or "")
+    beacon = kr.get("beacon") or "[START:"
+    key_line = kr.get("key_line") or "ТЕМА:"
+    lines = t.splitlines()
+    beacon_hit = any(ln.strip().lower().startswith(beacon.lower()) for ln in lines)
+    kl = next((ln for ln in lines if key_line.lower() in ln.lower()), None)
+    src = kl.split(":", 1)[1] if kl and ":" in kl else "\n".join(
+        ln for ln in lines if not ln.strip().lower().startswith(beacon.lower()))
+    if not src:
+        src = t
+    s = src
+    for step in (kr.get("steps") or ["NFKC", "casefold", "NFC"]):
+        s = s.casefold() if step == "casefold" else unicodedata.normalize(step, s)
+    join = kr.get("join") or "-"
+    min_len = int(kr.get("token_min_len") or 2)
+    first_n = int(kr.get("first_tokens") or 3)
+    max_len = int(kr.get("max_len") or 64)
+    marker = kr.get("marker") or "INSTANCE:"
+    toks, cur = [], []
+    for ch in s:
+        if unicodedata.category(ch)[0] in ("L", "N"):
+            cur.append(ch)
+        elif cur:
+            toks.append("".join(cur))
+            cur = []
+    if cur:
+        toks.append("".join(cur))
+    toks = [x for x in toks if len(x) >= min_len]
+    norm_fragment = join.join(toks)
+    canon = join.join(toks[:first_n])[:max_len]
+    if beacon_hit or kl:
+        instance = marker + hashlib.md5(norm_fragment.encode("utf-8")).hexdigest()[: int(kr.get("hash_len") or 10)]
+    else:
+        instance = marker + canon
+    return norm_fragment, canon, instance

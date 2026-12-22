@@ -21,7 +21,10 @@
     "first_tokens": 3,
     "join": "-",
     "max_len": 64,
-    "marker": "INSTANCE:"
+    "marker": "INSTANCE:",
+    "beacon": "[START:",
+    "key_line": "ТЕМА:",
+    "hash_len": 10
   },
   "registry": {
     "path": "D:\\AI\\log\\urn\\cline\\sessions_registry.json",
@@ -42,6 +45,7 @@
     "statuses": [
       "OK_FROM_BOARD",
       "OK_FROM_REGISTRY",
+      "OK_FROM_ENV",
       "AMBIGUOUS_KEY",
       "KEY_ABSENT",
       "UNKNOWN"
@@ -75,6 +79,9 @@
       "attention": 40,
       "fatigue": 55,
       "handover": 70,
+      "blind_stop": 25,
+      "first_footer": "только факт из noga.py, est-заглушка запрещена",
+      "on_blind": "немедленная тревога [ЗАЩИТА BLIND] в INBOX",
       "only_when": "UNKNOWN/NO_MEASURE",
       "mark": "approx"
     }
@@ -140,6 +147,20 @@
       "canon": "ёж-тест",
       "instance": "INSTANCE:ёж-тест",
       "why": "casefold: Ё -> ё"
+    },
+    {
+      "input": "[START: dir=FIX_A, mode=ПОШАГОВО]\nТЕМА: Отзывы партнёров",
+      "norm_fragment": "отзывы-партнёров",
+      "canon": "отзывы-партнёров",
+      "instance": "INSTANCE:<hash>",
+      "why": "маяк [START:…] исключён, ключ по строке ТЕМА:, instance = хеш (ноги с dir=FIX_* не сталкиваются)"
+    },
+    {
+      "input": "[START: dir=FIX_A, mode=ПОШАГОВО]\nТЕМА: Разведка блока",
+      "norm_fragment": "разведка-блока",
+      "canon": "разведка-блока",
+      "instance": "INSTANCE:<hash>",
+      "why": "тот же dir, другая ТЕМА -> другой instance"
     }
   ]
 }

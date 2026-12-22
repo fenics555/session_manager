@@ -592,6 +592,37 @@ def estafeta_prompt(sid=None):
                 return p, ln.split(":", 1)[1].strip()
     return None, None
 
+
+def blind_estafeta(sid, title, estafeta_dir=None):
+    # В3 (слово владельца 22.12.2026): если окно >= 82% и файла эстафеты нет,
+    # сторож сам создаёт минимальный скелет 11 разделов с session=<sid> и АВТОСТАРТ:,
+    # чтобы передача состоялась даже со слепой ногой. Дедуп — журнал launch_handover.
+    c = handover_conf()
+    if not c.get("blind_estafeta", True):
+        return None, None
+    d = estafeta_dir or HANDOVER_DIR
+    slug = re.sub(r"[^\w\-]+", "_", str(sid or ""))[:60]
+    p = os.path.join(d, "ESTAFETA_%s.md" % slug)
+    prompt = ("Прими эстафету из %s (минимальный скелет создан сторожем loop_watch: "
+              "слепая нога, KEY_ABSENT) и продолжи работу по разделам; "
+              "Режим продолжения: ПОШАГОВО — не менять без команды владельца." % os.path.basename(p))
+    if not os.path.exists(p):
+        names = ("ЧТО ЧИТАТЬ ПЕРВЫМ", "ФАКТЫ О СИСТЕМЕ", "СТОП-ЛИСТ",
+                 "ПОРЯДОК ЗАВЕРШЕНИЯ / ТЕКУЩИЙ ПЛАН", "ЧТО СДЕЛАНО И СКИЛЛЫ",
+                 "ГРАБЛИ И СПОСОБЫ ИЗБЕГАНИЯ", "НАСТРОЙКИ/КЛЮЧИ", "КОМАНДЫ",
+                 "ПРОВАЛЫ СЕССИИ + ССЫЛКИ НА ЗАКОНЫ", "СТРОКА ЖИЗНИ НОГИ",
+                 "РЕЖИМ РАБОТЫ НОГИ (Ф-2)")
+        body = ("# ЭСТАФЕТА (минимальная, сторож loop_watch)\n\n"
+                "session=%s\nАВТОСТАРТ:%s\nТема: %s\n\n" % (sid, prompt, title or sid))
+        body += "\n".join("| %d | %s | сторож: нет данных от ноги (NO_MEASURE, KEY_ABSENT) |"
+                          % (i, n) for i, n in enumerate(names, 1)) + "\n"
+        try:
+            open(p, "w", encoding="utf-8").write(body)
+        except Exception:  # noqa: BLE001
+            return None, None
+    return p, prompt
+
+
 def handover_conf():
     try:
         return json.load(open(HANDOVER_CONF, encoding="utf-8")) or {}
@@ -1246,30 +1277,9 @@ def key_rule():
 
 
 def canonize(text):
-    # Дом формулы — key_rule.json: NFKC -> casefold -> NFC, фильтр \p{L}\p{N},
-    # токены >= 2, первые 3, join '-', <= 64, маркер 'INSTANCE:'.
-    kr = key_rule().get("canonicalization") or {}
-    t = str(text or "")
-    for step in (kr.get("steps") or ["NFKC", "casefold", "NFC"]):
-        t = t.casefold() if step == "casefold" else unicodedata.normalize(step, t)
-    join = kr.get("join") or "-"
-    min_len = int(kr.get("token_min_len") or 2)
-    first_n = int(kr.get("first_tokens") or 3)
-    max_len = int(kr.get("max_len") or 64)
-    marker = kr.get("marker") or "INSTANCE:"
-    toks, cur = [], []
-    for ch in t:
-        if unicodedata.category(ch)[0] in ("L", "N"):
-            cur.append(ch)
-        elif cur:
-            toks.append("".join(cur))
-            cur = []
-    if cur:
-        toks.append("".join(cur))
-    toks = [x for x in toks if len(x) >= min_len]
-    norm_fragment = join.join(toks)
-    canon = join.join(toks[:first_n])[:max_len]
-    return norm_fragment, canon, marker + canon
+    # Дом формулы — key_rule.json; исполнитель один для сторожа и ноги — guards.canonize_key
+    # (В1, слово владельца 22.12.2026: маяк "[START: …]" исключён, ключ по ТЕМА:/хешу).
+    return guards.canonize_key(text, key_rule().get("canonicalization") or {})
 
 
 def bands_for_limit(limit):
@@ -1493,13 +1503,14 @@ def guard_line(kind, title, directory, detail, sid, command="ранняя эст
 
 def once(state, key, sig, line, sid=None):
     if state.get(key) == sig:
-        return
+        return False
     ts = state.get(key + "|ts", 0.0)
     if ts and time.time() - ts < COOLDOWN_SEC:
-        return
+        return False
     state[key] = sig
     state[key + "|ts"] = time.time()
     inbox_write("%s %s %s\n" % (time.strftime("%Y-%m-%d"), time.strftime("%H:%M:%S"), line), sid)
+    return True
 
 def step_series(con, sid, n=guards.STEP_WINDOW):
     out = []
@@ -1608,6 +1619,13 @@ def kilo_pass(last):
                 pfile, prompt = estafeta_prompt(sid)
                 if prompt:
                     launch_handover(sid, prompt, pfile)
+                elif zone in ("КРИТИЧЕСКАЯ", "СТОП"):
+                    bp, bpr = blind_estafeta(sid, title)
+                    if bpr and once(state, "blindwf|" + sid, "created",
+                                    guard_line("BLIND-ЭСТАФЕТА", title, directory,
+                                               "файл эстафеты отсутствовал на %d%%, создан минимальный скелет (В3)" % pct,
+                                               sid, command="минимальная эстафета сторожа"), sid):
+                        launch_handover(sid, bpr, bp)
         last["registry"] = reg
         # TTL-уборка: персональные inbox архивированных сессий -> архив урны.
         for p in glob.glob(os.path.join(INBOX_DIR, "inbox_*.md")):

@@ -41,29 +41,9 @@ ACTIVE_WINDOW_SEC = 120
 
 
 def _canonical_hint(text, kr):
-    raw = str(text or "").strip()
-    marker = kr.get("marker") or "INSTANCE:"
-    raw_instance = raw if raw.lower().startswith(marker.lower()) else marker + raw
-    t = raw[len(marker):].strip() if raw.lower().startswith(marker.lower()) else raw
-    for step in kr.get("steps") or ["NFKC", "casefold", "NFC"]:
-        t = t.casefold() if step == "casefold" else unicodedata.normalize(step, t)
-    join = kr.get("join") or "-"
-    min_len = int(kr.get("token_min_len") or 2)
-    first_n = int(kr.get("first_tokens") or 3)
-    max_len = int(kr.get("max_len") or 64)
-    toks, cur = [], []
-    for ch in t:
-        if unicodedata.category(ch)[0] in ("L", "N"):
-            cur.append(ch)
-        elif cur:
-            toks.append("".join(cur))
-            cur = []
-    if cur:
-        toks.append("".join(cur))
-    toks = [x for x in toks if len(x) >= min_len]
-    norm_fragment = join.join(toks)
-    canon = join.join(toks[:first_n])[:max_len]
-    return norm_fragment, canon, raw_instance
+    # В1 (слово владельца 22.12.2026): исполнитель формулы — guards.canonize_key
+    # (маяк "[START: …]" исключён, ключ по строке ТЕМА:/хешу) — одна реализация со сторожем.
+    return guards.canonize_key(text, kr)
 
 
 def current_resolution(registry_path=None, db_path=None, key_rule_path=None, hint=None):
@@ -191,6 +171,14 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
     registry_path = registry_path or os.environ.get(REGISTRY_ENV) or paths.get("registry")
     db_path = db_path or os.environ.get("KILO_DB") or paths.get("db") or DB_DEFAULT
 
+    # В2 (слово владельца 22.12.2026): первичный канал ноги — env KILO_SESSION_ID
+    # (свой id без SQL и без глобального выбора «последней»).
+    kr = self_diag.read_json(key_rule_path, {})
+    env_sid = (os.environ.get("KILO_SESSION_ID") or "").strip()
+    if not sid and env_sid:
+        sid = env_sid
+        src = "env_channel"
+
     entry = None
     current_status = "KEY_ABSENT"
     active_sessions = []
@@ -200,6 +188,12 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
             if entry:
                 src = src or "argv"
                 current_status = "OK_FROM_REGISTRY"
+            elif env_sid and sid == env_sid:
+                # Ключ — свой (env), записи сторожа ещё нет: замер по part (ro) разрешён,
+                # но нога не пишет «est» — только факт этого замера.
+                entry = {"sid": sid, "kind": "root", "status": "active", "src": "env_channel"}
+                current_status = "OK_FROM_ENV"
+                src = "env_channel"
             else:
                 current_status = "KEY_ABSENT"
         else:
@@ -212,6 +206,18 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
             time.sleep(PAUSE)
 
     status = current_status
+    blind_stop = int(((kr.get("bands") or {}).get("counter_fallback") or {}).get("blind_stop") or 25)
+    if status in ("KEY_ABSENT", "UNKNOWN"):
+        # В2: немедленная тревога [ЗАЩИТА BLIND] — нога не идёт вслепую.
+        inbox_dir = paths.get("inbox_dir")
+        if inbox_dir:
+            try:
+                open(os.path.join(inbox_dir, "INBOX.md"), "a", encoding="utf-8").write(
+                    "%s %s [ЗАЩИТА BLIND | dir: ключ ноги не подтверждён | замер из UI запрещён, "
+                    "est в первом футере запрещён | стоп на %d вызовах] | ses: UNKNOWN\n"
+                    % (time.strftime("%Y-%m-%d"), time.strftime("%H:%M:%S"), blind_stop))
+            except Exception:  # noqa: BLE001
+                pass
     used = den = 0
     band = None
     rate = 0
@@ -256,6 +262,7 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
         "session_id": sid,
         "src": src,
         "status": status,
+        "blind_stop": blind_stop if status in ("KEY_ABSENT", "UNKNOWN") else None,
         "active_sessions": active_sessions,
         "used": used,
         "den": den,

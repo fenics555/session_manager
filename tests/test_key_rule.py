@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sys
@@ -18,6 +19,10 @@ fails = 0
 for v in kr.get("test_vectors", []):
     nf, canon, inst = lw.canonize(v["input"])
     exp = (v.get("norm_fragment"), v.get("canon"), v.get("instance"))
+    if exp[2] == "INSTANCE:<hash>":
+        cc = kr.get("canonicalization") or {}
+        exp = (exp[0], exp[1], (cc.get("marker") or "INSTANCE:") +
+               hashlib.md5(exp[0].encode("utf-8")).hexdigest()[: int(cc.get("hash_len") or 10)])
     got = (nf, canon, inst)
     ok = got == exp
     print(("OK   " if ok else "FAIL ") + json.dumps(v["input"], ensure_ascii=False) + " -> " + canon)
