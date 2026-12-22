@@ -1413,8 +1413,30 @@ def kilo_step(con, sid):
         if not t:  # оборонительный guard (консилиум 10.12.2026): пропускать step-finish с пустыми tokens
             continue
         cache = t.get("cache") or {}
-        return t.get("input") or 0, cache.get("read") or 0, (d.get("limit") or {}).get("context") or KILO_LIMIT_DEFAULT
+        return t.get("input") or 0, cache.get("read") or 0, model_limit_for(
+            con, sid, (d.get("limit") or {}).get("context") or KILO_LIMIT_DEFAULT)
     return None
+
+
+def model_limit_for(con, sid, default):
+    """Лимит окна по фактической модели сессии: session.model -> key_rule.model_limits -> default.
+    Kilo пишет в step-finish tokens без limit.context, поэтому реестр получал 262144 даже у моделей на 1 млн."""
+    try:
+        lim = int(default or KILO_LIMIT_DEFAULT)
+    except Exception:
+        lim = KILO_LIMIT_DEFAULT
+    try:
+        row = con.execute("SELECT model FROM session WHERE id=? LIMIT 1", (sid,)).fetchone()
+        m = ""
+        if row and row[0]:
+            d = json.loads(row[0]) if isinstance(row[0], str) else (row[0] or {})
+            m = str(d.get("id") or d.get("modelID") or "").lower()
+        for k, v in (key_rule().get("model_limits") or {}).items():
+            if m and str(k).lower() in m:
+                return int(v)
+    except Exception:
+        pass
+    return lim
 
 def kilo_calls(con, sid, limit=WINDOW):
     # 09.12.2026: последние tool-вызовы главной сессии Kilo (part.type=tool):

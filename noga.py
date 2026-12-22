@@ -257,6 +257,13 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
         rate = float(entry.get("rate") or 0) if entry else 0
         forecast = entry.get("forecast") if entry else None
 
+    den, limit_src, model_id = resolve_model_limit(db_path, sid, kr, den)
+    if usage.get("ok") and den:
+        pct = round(used * 100.0 / den, 1)
+        band = bands.get("ge_262144") if den >= 262144 else bands.get("le_131072")
+        if band and rate > 0:
+            forecast = guards.forecast(used, den, rate, band)
+
     result = {
         "ok": bool(sid),
         "session_id": sid,
@@ -267,6 +274,8 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
         "used": used,
         "den": den,
         "pct": pct,
+        "limit_src": limit_src,
+        "model": model_id,
         "band": band,
         "rate": rate,
         "forecast": forecast,
@@ -278,6 +287,46 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
     result["control"] = control_line(result, paths=paths)
     return result
 
+def resolve_model_limit(db_path, sid, kr, registry_limit):
+    """Лимит окна по фактической модели сессии: env KILO_CTX_LIMIT -> key_rule.model_limits -> реестр."""
+    lim, lsrc, model = int(registry_limit or 0), "registry", ""
+    if db_path and sid:
+        try:
+            con = sqlite3.connect(db_path)
+            row = con.execute("SELECT model FROM session WHERE id=? LIMIT 1", (sid,)).fetchone()
+            con.close()
+            if row and row[0]:
+                d = json.loads(row[0]) if isinstance(row[0], str) else (row[0] or {})
+                model = str(d.get("id") or d.get("modelID") or "")
+        except Exception:
+            model = ""
+    if not model and db_path and sid:
+        try:
+            con = sqlite3.connect(db_path)
+            row = con.execute("SELECT data FROM part WHERE session_id=? ORDER BY rowid DESC LIMIT 1", (sid,)).fetchone()
+            con.close()
+            if row and row[0]:
+                d = json.loads(row[0])
+                model = str(d.get("modelID") or d.get("model") or "")
+        except Exception:
+            model = ""
+    ml = str(model or "").lower()
+    for k, v in ((kr or {}).get("model_limits") or {}).items():
+        try:
+            if ml and str(k).lower() in ml:
+                lim, lsrc = int(v), "model:" + str(k)
+                break
+        except Exception:
+            continue
+    env = os.environ.get("KILO_CTX_LIMIT")
+    if env:
+        try:
+            lim, lsrc = int(env), "env"
+        except Exception:
+            pass
+    return lim, lsrc, model
+
+
 def print_human(r):
     if r.get("status") == "AMBIGUOUS":
         print("AMBIGUOUS: %s" % ", ".join(r.get("active_sessions") or []))
@@ -288,8 +337,8 @@ def print_human(r):
         f = r.get("forecast") or {}
         hand = b.get("handover") or b.get("downshift")
         hv = f.get("steps_to_handover") if f else None
-        print("session=%s src=%s used=%s limit=%s pct=%s подготовка %s%% / автоэстафета %s%% / стоп %s%% status=%s measured_at=%s | rate ~%s tok/шаг | прогноз: до подготовки %s шагов, до автоэстафеты %s шагов, до стоп %s шагов" % (
-            r.get("session_id"), r.get("src"), r.get("used"), r.get("den"), r.get("pct"),
+        print("session=%s src=%s used=%s limit=%s limit_src=%s pct=%s подготовка %s%% / автоэстафета %s%% / стоп %s%% status=%s measured_at=%s | rate ~%s tok/шаг | прогноз: до подготовки %s шагов, до автоэстафеты %s шагов, до стоп %s шагов" % (
+            r.get("session_id"), r.get("src"), r.get("used"), r.get("den"), r.get("limit_src"), r.get("pct"),
             b.get("downshift"), hand, b.get("stop"), r.get("status"), r.get("measured_at"), r.get("rate"),
             f.get("steps_to_downshift") if f else "н/д",
             hv if hv is not None else "н/д",

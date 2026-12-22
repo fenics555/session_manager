@@ -60,6 +60,11 @@
     ],
     "channel_rule": "первичный канал ses_ — вывод инструмента (board_read self -> OK_FROM_BOARD); иначе реестр -> OK_FROM_REGISTRY; иное -> AMBIGUOUS_KEY / KEY_ABSENT / UNKNOWN + NO_COMMAND; нет key_rule/реестра -> UNKNOWN/approx, не провал ноги"
   },
+  "model_limits": {
+    "deepseek-v4.1": 1048576,
+    "deepseek": 1048576,
+    "qwen3.8": 262144
+  },
   "bands": {
     "le_131072": {
       "green_max": 45,
