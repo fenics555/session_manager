@@ -9,5 +9,5 @@
 - паспорт инструмента: `tool.json`; пороги окон: `config\key_rule.json` (единственный дом чисел);
 - пороги окон — только `config\key_rule.json` (единственный дом чисел); автоэстафета — `auto_handover.py`, регламент `D:\AI\repo\IDE\SKILL_ide_handover.md` §3.1.
 
-Данные узла (не в этом репозитории): `D:\AI\log\urn\cline\` (lock, реестр, inbox),
+Данные узла (не в этом репозитории): `D:\AI\tmp\log\urn\cline\` (lock, реестр, inbox),
 `D:\AI\ЭСТАФЕТЫ\` (вне гита).

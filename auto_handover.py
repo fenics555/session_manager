@@ -2,9 +2,9 @@ r"""AUTO_HANDOVER — 1-командная автономная эстафета
 
 Дом порогов: config/key_rule.json -> 78 подготовка, 82 критический (этот инструмент),
 85 жёсткий стоп сторожа, 88 — внутреннее автосжатие Kilo. Чисел здесь нет.
-Лог: D:\AI\log\urn\session_manager\handover.log
-Анти-цикл: D:\AI\log\urn\session_manager\handover.state.json (не более 3 подряд по теме).
-Lock: D:\AI\log\urn\session_manager\auto_handover.lock (файловый lock, cooldown 30 с).
+Лог: D:\AI\tmp\log\urn\session_manager\handover.log
+Анти-цикл: D:\AI\tmp\log\urn\session_manager\handover.state.json (не более 3 подряд по теме).
+Lock: D:\AI\tmp\log\urn\session_manager\auto_handover.lock (файловый lock, cooldown 30 с).
 
 Вызов: python auto_handover.py --estafeta <путь.md> --topic "<тема>" [--dry-run]
 """
@@ -42,7 +42,7 @@ def conf():
 
 
 def log_line(c, what):
-    path = c.get("log") or r"D:\AI\log\urn\session_manager\handover.log"
+    path = c.get("log") or r"D:\AI\tmp\log\urn\session_manager\handover.log"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     line = "%s | %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), what)
     with open(path, "a", encoding="utf-8") as f:
@@ -52,7 +52,7 @@ def log_line(c, what):
 
 
 def state_load(c):
-    path = c.get("state") or r"D:\AI\log\urn\session_manager\handover.state.json"
+    path = c.get("state") or r"D:\AI\tmp\log\urn\session_manager\handover.state.json"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     st = self_diag.read_json(path, {}) or {}
     st.setdefault("topics", {})
@@ -67,7 +67,7 @@ def state_save(path, st):
 
 
 def lock_path(c):
-    state = c.get("state") or r"D:\AI\log\urn\session_manager\handover.state.json"
+    state = c.get("state") or r"D:\AI\tmp\log\urn\session_manager\handover.state.json"
     return os.path.join(os.path.dirname(state), LOCK_NAME)
 
 

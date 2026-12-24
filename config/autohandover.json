@@ -11,8 +11,8 @@
   "max_auto_handovers_per_topic": 3,
   "estafeta_max_age_min": 45,
   "verify_receipt_sec": 120,
-  "log": "D:\\AI\\log\\urn\\session_manager\\handover.log",
-  "state": "D:\\AI\\log\\urn\\session_manager\\handover.state.json",
+  "log": "D:\\AI\\tmp\\log\\urn\\session_manager\\handover.log",
+  "state": "D:\\AI\\tmp\\log\\urn\\session_manager\\handover.state.json",
   "breaker": {
     "max_no_progress": 2,
     "max_same_error": 2,

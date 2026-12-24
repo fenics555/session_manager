@@ -27,7 +27,7 @@
     "hash_len": 10
   },
   "registry": {
-    "path": "D:\\AI\\log\\urn\\cline\\sessions_registry.json",
+    "path": "D:\\AI\\tmp\\log\\urn\\cline\\sessions_registry.json",
     "writer_mono": "сторож loop_watch — единственный писатель (tmp + os.replace)",
     "scope": "все активные сессии, включая субагентные (без LIMIT, без parent_id IS NULL)",
     "fields": [

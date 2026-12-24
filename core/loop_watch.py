@@ -6,7 +6,7 @@ import guards
 import providers
 
 SESS = os.path.join(os.path.expanduser("~"), ".cline", "data", "sessions")
-ALERT = r"D:\AI\log\urn\cline\LOOP_ALERT.txt"
+ALERT = r"D:\AI\tmp\log\urn\cline\LOOP_ALERT.txt"
 LOG = os.path.join(os.path.expanduser("~"), ".cline", "data", "logs", "code.log")
 THRESHOLD = 2
 ERR_SIG_THRESHOLD = 3
@@ -41,9 +41,9 @@ KILO_LIMIT_DEFAULT = 262144   # limit.context из C:\Users\User\.config\kilo\ki
 PCT_DOWNSHIFT = 78            # .clinerules §2.1 / SKILL_ide_noga_health.md §2.1 (подготовка эстафеты)
 PCT_HANDOVER = 82             # критический порог автоэстафеты — вызов auto_handover.py
 PCT_STOP = 85                 # жёсткий стоп сторожа (запас до автосжатия Kilo на 88%)
-# 23.11.2026: АВТОУДАЛЕНИЕ ПО ВРЕМЕНИ (не кнопкой). Срок — из дома: D:\AI\log\retention.json,
+# 23.11.2026: АВТОУДАЛЕНИЕ ПО ВРЕМЕНИ (не кнопкой). Срок — из дома: D:\AI\tmp\log\retention.json,
 #   ключ "urn" (сигналы лежат в urn-папке: log\urn\cline\). По умолчанию 14 дней.
-RETENTION_FILE = r"D:\AI\log\retention.json"
+RETENTION_FILE = r"D:\AI\tmp\log\retention.json"
 
 # Мягкий необязательный мост в home_log; нет модуля — сторож работает как раньше.
 try:
@@ -126,7 +126,7 @@ ALERT = arg("--alert", ALERT)
 # 25.11.2026 (владелец): INBOX — файл-инъекция КРАХА для модели (см. emit()).
 INBOX = arg("--inbox", r"D:\AI\INBOX.md")
 # 26.11.2026: статистика срабатываний (ответ на «сколько раз помог»). hits++ в emit().
-STATS = arg("--stats", r"D:\AI\log\urn\cline\loop_watch_stats.json")
+STATS = arg("--stats", r"D:\AI\tmp\log\urn\cline\loop_watch_stats.json")
 # 23.11.2026: срок хранения записей (дней). Перебивается ключом --keep-days, иначе из retention.json.
 KEEP_DAYS = int(arg("--keep-days", "0")) or keep_days_file()
 WINDOW = int(arg("--window", WINDOW))
@@ -151,14 +151,14 @@ AUTOHANDOVER = "--no-autohandover" not in sys.argv
 HOME = r"D:\AI\tools\session_manager"
 HANDOVER_CONF = arg("--autohandover-conf", os.path.join(HOME, "config", "autohandover.json"))
 HANDOVER_DIR = arg("--estafeta-dir", r"D:\AI\ЭСТАФЕТЫ")
-HANDOVER_LOG = r"D:\AI\log\urn\cline\loop_watch_handover.json"
+HANDOVER_LOG = r"D:\AI\tmp\log\urn\cline\loop_watch_handover.json"
 PROBE_WARN_STEPS = int(arg("--probe-warn-steps", "15"))
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # SKILL_python_hidden_run.md §3
 PROBE_TIMEOUT = float(arg("--probe-timeout", PROBE_TIMEOUT))
 # 10.12.2026 (консилиум 25 раундов, слово владельца §4.10/§4.1): сторож — единственный писатель
 # реестра и персональных inbox; key_rule.json — дом канонизации и зон bands(limit).
 KEY_RULE_FILE = arg("--key-rule", os.path.join(HOME, "config", "key_rule.json"))
-REGISTRY = arg("--registry", r"D:\AI\log\urn\cline\sessions_registry.json")
+REGISTRY = arg("--registry", r"D:\AI\tmp\log\urn\cline\sessions_registry.json")
 INBOX_DIR = arg("--inbox-dir", os.path.dirname(ALERT))
 INBOX_TOMB = os.path.join(INBOX_DIR, "inbox_archive")
 INBOX_VIEW_RARE_SEC = int(arg("--inbox-view-sec", "600"))

@@ -46,7 +46,7 @@
 ## Переходники (страховка, снимаются после подтверждения)
 - `D:\AI\tools\agent\loop_watch\loop_watch.py` → `core\loop_watch.py`
 - `D:\AI\tools\chrome_kilo_bridge\noga.py` → `noga.py`
-Оригиналы — `D:\AI\log\urn\kilo\session_manager_arch\backup\`.
+Оригиналы — `D:\AI\tmp\log\urn\kilo\session_manager_arch\backup\`.
 
 ## Запуск тестов
 `python -X utf8 tests\test_key_rule.py` · `test_claim_queue.py` · `test_shims.py` · `test_patterns.py` ·
