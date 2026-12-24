@@ -32,6 +32,7 @@ class AgentApi:
         self._lock = threading.Lock()
         self._journal = os.path.join(self.dout, "_api_journal.log")
         self.keep_out = int(keep_out or 200)
+        self._last_purge = 0.0
         self._ensure_dirs()
 
     def _ensure_dirs(self):
@@ -83,6 +84,9 @@ class AgentApi:
         idle = self.poll
         while not self._stop:
             try:
+                if time.time() - self._last_purge > 60:
+                    self._last_purge = time.time()
+                    self._purge_stale_in()
                 got = self.poll_once()
             except Exception as exc:
                 self._log("LOOP ERR %s: %s" % (type(exc).__name__, exc), "err")
@@ -181,6 +185,24 @@ class AgentApi:
         for f in files[:max(0, len(files) - self.keep_out)]:
             try:
                 os.remove(os.path.join(self.dout, f))
+            except OSError:
+                pass
+
+    def _purge_stale_in(self, max_age=600):
+        """Закон Писаря: зависшие следы in старше max_age убирает сам каркас."""
+        try:
+            names = os.listdir(self.din)
+        except OSError:
+            return
+        now = time.time()
+        for name in names:
+            if not name.endswith((".json", ".busy", ".bad", ".tmp")):
+                continue
+            p = os.path.join(self.din, name)
+            try:
+                if now - os.path.getmtime(p) > max_age:
+                    os.remove(p)
+                    self._log("[API] stale in removed: %s" % name, "err")
             except OSError:
                 pass
 
