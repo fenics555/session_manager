@@ -21,7 +21,7 @@
     {"name": "lock", "type": "path", "default": "D:\\AI\\tmp\\log\\urn\\cline\\loop_watch.lock", "desc": "единственный экземпляр (handle-based pid_alive, OpenProcess)"},
     {"name": "provider", "type": "str", "default": "auto", "desc": "автовыбор провайдера: kilo (kilo.db + kilo.exe) или cline (globalStorage saoudrizwan.claude-dev tasks); env SESSION_MANAGER_PROVIDER"}
   ],
-  "outputs": {"journal": "D:\\AI\\tmp\\log\\urn\\cline\\loop_watch_handover.json", "log": "D:\\AI\\tmp\\log\\urn\\cline\\loop_watch_console.log",
+  "outputs": {"journal": "D:\\AI\\tmp\\log\\urn\\cline\\loop_watch_handover.json", "log": "D:\\AI\\tmp\\log\\session_manager",
               "handover_log": "D:\\AI\\tmp\\log\\urn\\session_manager\\handover.log",
               "handover_state": "D:\\AI\\tmp\\log\\urn\\session_manager\\handover.state.json"},
   "settings": "config\\autohandover.json",
