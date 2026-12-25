@@ -1,4 +1,4 @@
-﻿import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata, traceback, ctypes
+import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata, traceback, ctypes
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_queue as cq
@@ -6,7 +6,22 @@ import guards
 import providers
 
 SESS = os.path.join(os.path.expanduser("~"), ".cline", "data", "sessions")
-ALERT = r"D:\AI\tmp\log\urn\cline\LOOP_ALERT.txt"
+# S-2 (25.12.2026): жёсткого пути нет — корень urn через _paths (AUDIT_PROGRAMM\check\
+# _paths.py, дом-паттерн navigator_api_adapter:32-35); нет модуля — канон home
+# (CULTURE_files §1: tmp\log\urn), корень вычислен от файла. Имя файла сохранено.
+def _home_urn():
+    try:
+        check_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "AUDIT_PROGRAMM", "check")
+        if check_dir not in sys.path:
+            sys.path.insert(0, check_dir)
+        import _paths  # noqa: E402 — единый корень дома
+        return str(_paths.URN_DIR)
+    except Exception:  # noqa: BLE001
+        ai_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        return os.path.join(ai_root, "tmp", "log", "urn")
+
+URN_DIR = _home_urn()
+ALERT = os.path.join(URN_DIR, "cline", "LOOP_ALERT.txt")
 LOG = os.path.join(os.path.expanduser("~"), ".cline", "data", "logs", "code.log")
 THRESHOLD = 2
 ERR_SIG_THRESHOLD = 3
@@ -126,7 +141,7 @@ ALERT = arg("--alert", ALERT)
 # 25.11.2026 (владелец): INBOX — файл-инъекция КРАХА для модели (см. emit()).
 INBOX = arg("--inbox", r"D:\AI\INBOX.md")
 # 26.11.2026: статистика срабатываний (ответ на «сколько раз помог»). hits++ в emit().
-STATS = arg("--stats", r"D:\AI\tmp\log\urn\cline\loop_watch_stats.json")
+STATS = arg("--stats", os.path.join(URN_DIR, "cline", "loop_watch_stats.json"))
 # 23.11.2026: срок хранения записей (дней). Перебивается ключом --keep-days, иначе из retention.json.
 KEEP_DAYS = int(arg("--keep-days", "0")) or keep_days_file()
 WINDOW = int(arg("--window", WINDOW))
