@@ -8,8 +8,8 @@
  "needs_creo": false,
  "class": "Р",
  "readme": "README.md",
- "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--no-autohandover] [--dry-run] [--stall] [--spike]",
-         "python -X utf8 session_cli.py <status|list|measure|handover|ack|health|handover_emit|ralph_trigger|breaker_check> [--json]",
+  "cli": ["python -X utf8 core\\loop_watch.py [--once] [--autohandover] [--no-autohandover] [--dry-run] [--stall] [--spike]",
+         "python -X utf8 session_cli.py <status|list|measure|handover|ack|health|handover_emit|ralph_trigger|breaker_check|settings_get|settings_set> [--json]",
          "python -X utf8 auto_handover.py --estafeta <путь> --topic \"<тема>\" [--dry-run] [--json] [--force] [--visible] [--owner-ack]"],
  "commands": [
   {"name": "status", "summary": "живой сторож/lock и число активных/всех окон (бизнес-ответ узла)", "write": false,
@@ -30,6 +30,10 @@
    "params": {"type": "object", "properties": {"path": {"type": "string"}, "max_legs": {"type": "integer"}, "hidden": {"type": "boolean"}, "force": {"type": "boolean"}}, "required": ["path"], "additionalProperties": false}},
   {"name": "breaker_check", "summary": "состояние предохранителя (CLOSED/OPEN/HALF_OPEN) + очередь", "write": false,
    "params": {"type": "object", "properties": {}, "additionalProperties": false}},
+  {"name": "settings_get", "summary": "чтение config\\key_rule.json (дом settings); key опционален — весь файл", "write": false,
+   "params": {"type": "object", "properties": {"key": {"type": "string"}}, "additionalProperties": false}},
+  {"name": "settings_set", "summary": "правка config\\key_rule.json: apply:true обязателен, только существующие ключи; бэкап *.pre_<stamp>; атомарная UTF-8 без BOM; идемпотентность idem_key по Эталону V3 §5", "write": true,
+   "params": {"type": "object", "properties": {"key": {"type": "string"}, "value": {"type": ["integer", "string"]}, "apply": {"type": "boolean"}, "idem_key": {"type": "string"}, "trace_id": {"type": "string"}}, "required": ["key", "value", "apply"], "additionalProperties": false}},
   {"name": "schema", "summary": "контракт команд (сервисная ручка Эталон §4; фактически обслуживается веткой exec каркаса)", "write": false,
    "params": {"type": "object", "properties": {}, "additionalProperties": false}},
   {"name": "ping", "summary": "живость (сервисная ручка; фактически обслуживается веткой exec каркаса)", "write": false,
@@ -50,5 +54,5 @@
  "settings": "config\\autohandover.json",
  "deps": [],
  "approval": false,
- "notes": "S-2 (25.12.2026): commands = JSON Schema по факту регистра (build_api()==11: 9 бизнеса + сервисные schema/ping, ветки exec session_api.py:142,144). settings_get/settings_set не объявлены: каркас их не обслуживает (config\\autohandover.json читается через self_diag, write-ручки нет). status — фактический бизнес-ответ узла, не IETF-профиль."
+  "notes": "W2-1 (26.12.2026): commands = JSON Schema по факту регистра (build_api()==13: 11 бизнеса, включая settings_get/settings_set, + сервисные schema/ping, ветки exec session_api.py). settings_set — write с apply:true, idem_key под self._lock (Эталон V3 §5), бэкап *.pre_<stamp>, атомарная UTF-8 без BOM; защита: только существующие ключи key_rule. status — бизнес-ответ узла + IETF checks (Эталон V3 §4, образец plm_reader), сводный status pass|warn|fail; плоские поля ok/lock/processes/entries сохранены (format_text)."
 }

@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -36,10 +37,84 @@ def _write_json(path, value):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False)
 
+def _iso8601():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+def _load_json_checked(path):
+    if not path or not os.path.isfile(path):
+        return None, "file absent"
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f), None
+    except Exception as exc:
+        return None, "parse error: %s" % exc
+
+def _check(key, ctype, observed, unit, st, out=None, t=None):
+    el = {"componentId": key.split(":")[0], "componentType": ctype,
+          "observedValue": observed, "observedUnit": unit,
+          "status": st, "time": t or _iso8601(),
+          "affectedEndpoints": [], "links": []}
+    if out:
+        el["output"] = out
+    return el
+
+def _status_checks(paths, reg, reg_err, lock_pid, pids):
+    # W2-1 (26.12.2026): IETF Health checks по Эталону V3 §4 (образец plm_api_adapter.py:126-148).
+    t = _iso8601()
+    checks = {}
+    if lock_pid and lock_pid in pids:
+        checks["lock:owner"] = [_check("lock:owner", "system", lock_pid, "pid", "pass", t=t)]
+    elif lock_pid:
+        checks["lock:owner"] = [_check("lock:owner", "system", lock_pid, "pid", "fail",
+                                       "owner pid %s not alive" % lock_pid, t=t)]
+    else:
+        checks["lock:owner"] = [_check("lock:owner", "system", None, "pid", "warn",
+                                       "lock file absent", t=t)]
+    n = len(pids)
+    checks["processes:duplicate"] = [_check("processes:duplicate", "system", n, "pids",
+                                            "pass" if n == 1 else "warn",
+                                            None if n == 1 else ("duplicate pids: %s" % pids if n > 1 else "no live processes"), t=t)]
+    if reg_err:
+        checks["registry:writer"] = [_check("registry:writer", "datastore", None, "entries",
+                                            "fail" if reg_err != "file absent" else "warn", reg_err, t=t)]
+    elif not isinstance(reg, dict) or not reg.get("writer"):
+        checks["registry:writer"] = [_check("registry:writer", "datastore", len(entries(reg, [])), "entries",
+                                           "warn", "no writer field", t=t)]
+    else:
+        checks["registry:writer"] = [_check("registry:writer", "datastore", len(entries(reg, [])), "entries",
+                                           "pass", t=t)]
+    kr, kr_err = _load_json_checked(paths.get("key_rule"))
+    if kr_err:
+        st = "fail" if kr_err != "file absent" else "warn"
+        checks["settings:file"] = [_check("settings:file", "datastore", None, "entries", st, kr_err, t=t)]
+        checks["key_rule:bands"] = [_check("key_rule:bands", "system", 0, "bands", st,
+                                           "key_rule not loaded", t=t)]
+    else:
+        checks["settings:file"] = [_check("settings:file", "datastore", len(kr), "entries", "pass", t=t)]
+        order = ("downshift", "handover", "stop", "compress")
+        checked, bad = 0, []
+        for bname, band in (kr.get("bands") or {}).items():
+            vals = [band.get(k) for k in order]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in vals):
+                continue
+            checked += 1
+            if not vals[0] < vals[1] < vals[2] < vals[3]:
+                bad.append("%s: %s" % (bname, " < ".join(str(v) for v in vals)))
+        if bad:
+            checks["key_rule:bands"] = [_check("key_rule:bands", "system", checked, "bands", "fail",
+                                               "band order violated: " + ", ".join(bad), t=t)]
+        elif not checked:
+            checks["key_rule:bands"] = [_check("key_rule:bands", "system", 0, "bands", "warn",
+                                               "no band with downshift<handover<stop<compress", t=t)]
+        else:
+            checks["key_rule:bands"] = [_check("key_rule:bands", "system", checked, "bands", "pass", t=t)]
+    return checks
+
 def status(params=None, paths=None):
     params = params or {}
     paths = paths or default_paths()
-    reg = self_diag.read_json(paths.get("registry"), {})
+    reg, reg_err = _load_json_checked(paths.get("registry"))
+    reg = reg or {}
     reg_entries = entries(reg, [])
     pids = params.get("processes") or self_diag.loop_watch_pids()
     lock_pid = self_diag.read_lock(paths.get("lock"))
@@ -52,14 +127,72 @@ def status(params=None, paths=None):
             seen = self_diag.parse_ts(e.get("last_seen") or e.get("measured_at") or e.get("created_at"))
             if seen is not None and now - seen <= 86400:
                 active24 += 1
+    checks = _status_checks(paths, reg, reg_err, lock_pid, pids)
+    states = [el["status"] for arr in checks.values() for el in arr]
+    overall = "fail" if "fail" in states else ("warn" if "warn" in states else "pass")
     return {
         "ok": bool(lock_pid) and lock_pid in pids,
+        "status": overall,
         "lock": {"path": paths.get("lock"), "pid": lock_pid, "alive": bool(lock_pid) and lock_pid in pids},
         "processes": pids,
         "registry_writer": reg.get("writer"),
         "registry_written_at": reg.get("written_at"),
         "entries": {"total": total, "active": active, "active24": active24},
+        "checks": checks,
     }
+
+def settings_get(params=None, paths=None):
+    params = params or {}
+    paths = paths or default_paths()
+    data, err = _load_json_checked(paths.get("key_rule"))
+    if err:
+        return {"ok": False, "cmd": "settings_get", "error": err, "code": "not_found",
+                "key_rule": paths.get("key_rule")}
+    key = params.get("key")
+    if key:
+        if not isinstance(data, dict) or key not in data:
+            return {"ok": False, "cmd": "settings_get", "error": "нет ключа: %s" % key, "code": "not_found"}
+        return {"ok": True, "cmd": "settings_get", "key": key, "value": data[key]}
+    return {"ok": True, "cmd": "settings_get", "count": len(data), "settings": data}
+
+def settings_set(params=None, paths=None):
+    # W2-1 (26.12.2026): образцы plm_api_adapter.py:152-160/168-193; идемпотентность — каркас
+    # session_api.py под with self._lock (Эталон V3 §5). Защита: только существующие ключи key_rule.
+    params = params or {}
+    paths = paths or default_paths()
+    key = params.get("key")
+    if not key:
+        return {"ok": False, "cmd": "settings_set", "error": "нет key", "code": "bad_request"}
+    if not bool(params.get("apply")):
+        return {"ok": False, "cmd": "settings_set", "dry_run": True,
+                "error": 'write-команда: нужен флаг "apply": true', "code": "apply_required"}
+    data, err = _load_json_checked(paths.get("key_rule"))
+    if err:
+        return {"ok": False, "cmd": "settings_set", "error": err, "code": "not_found"}
+    if not isinstance(data, dict) or key not in data:
+        return {"ok": False, "cmd": "settings_set",
+                "error": "ключ не в key_rule.json (защита: менять только существующие)", "code": "not_in_registry"}
+    val = params.get("value")
+    if isinstance(val, bool) or not isinstance(val, (int, str)):
+        return {"ok": False, "cmd": "settings_set", "error": "value — только число или строка", "code": "bad_request"}
+    path = paths.get("key_rule")
+    old = data[key]
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    backup = path + ".pre_" + stamp
+    try:
+        shutil.copy2(path, backup)
+    except OSError as exc:
+        return {"ok": False, "cmd": "settings_set", "error": "бэкап не удался: %s" % exc, "code": "backup_failed"}
+    data[key] = val
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as exc:
+        return {"ok": False, "cmd": "settings_set", "error": "запись не удалась: %s" % exc, "code": "write_failed"}
+    return {"ok": True, "cmd": "settings_set", "key": key, "old": old, "new": val,
+            "backup": backup, "applied": True}
 
 def list_entries(params=None, paths=None):
     params = params or {}
@@ -338,6 +471,10 @@ def call(cmd, params=None, paths=None, runner=None):
         return ralph_trigger(params, paths, runner)
     if cmd == "breaker_check":
         return breaker_check(params, paths)
+    if cmd == "settings_get":
+        return settings_get(params, paths)
+    if cmd == "settings_set":
+        return settings_set(params, paths)
     if cmd == "health":
         return self_diag.health(paths, params.get("processes"))
     return {"ok": False, "cmd": cmd, "error": "неизвестная команда"}
