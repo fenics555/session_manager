@@ -6,10 +6,9 @@
 import json
 import os
 import sqlite3
-import subprocess
 import time
 
-from providers.base import Provider, CREATE_NO_WINDOW
+from providers.base import Provider
 
 DB_DEFAULT = os.environ.get("KILO_DB") or r"C:\Users\User\.local\share\kilo\kilo.db"
 ACTIVE_WINDOW_SEC = 120
