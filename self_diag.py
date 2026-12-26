@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 
+from paths import ESTAFETA_DIR
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.join(HERE, "core")
 if CORE not in sys.path:
@@ -36,7 +38,7 @@ def default_paths():
         "autohandover": tool.get("settings") or os.path.join(HERE, "config", "autohandover.json"),
         "tool": os.path.join(HERE, "tool.json"),
         "base": os.path.join(HERE, "api"),
-        "estafeta_dir": os.environ.get("SESSION_MANAGER_ESTAFETAS") or r"D:\AI\ЭСТАФЕТЫ",
+        "estafeta_dir": os.environ.get("SESSION_MANAGER_ESTAFETAS") or str(ESTAFETA_DIR),
     }
     for key, name in env_map.items():
         if os.environ.get(name):

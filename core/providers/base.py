@@ -3,7 +3,6 @@ list_sessions / read_usage / launch_next. Тихий запуск — тольк
 (стандарт `Python\\SKILL_python_hidden_run.md`).
 """
 
-import os
 import subprocess
 import time
 

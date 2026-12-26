@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import re
@@ -12,7 +11,6 @@ except Exception:
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "core"))
 sys.path.insert(0, os.path.join(HERE, ".."))
-import guards
 import loop_watch as lw
 import noga
 

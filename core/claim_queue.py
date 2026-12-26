@@ -1,13 +1,17 @@
 import ctypes
 import json
 import os
+import sys
 import threading
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from paths import QUEUE_DIR
 
 MAX_GENERATIONS = 3
 LOCK_STALE_SEC = 30
 PROCESS_QUERY_LIMITED = 0x1000
-ROOT = os.environ.get("SESSION_MANAGER_QUEUE") or r"D:\AI\tools\session_manager\queue"
+ROOT = os.environ.get("SESSION_MANAGER_QUEUE") or str(QUEUE_DIR)
 
 
 def _pid_alive(pid):

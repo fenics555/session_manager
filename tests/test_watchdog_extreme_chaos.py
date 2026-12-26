@@ -309,13 +309,12 @@ def test_phase1_db_queue_storm():
 
 def test_phase2_double_crisis():
     paths = make_paths("crisis")
-    kr = copy_key_rule(paths["key_rule"])
+    copy_key_rule(paths["key_rule"])
     p = set_loop_for_process(paths, "main")
     loop_watch.handover_enabled = lambda: False
 
     con = create_db(paths["db"])
     loop_watch.kilo_con = lambda: con
-    den = int((kr or {}).get("bands", {}).get("ge_262144", {}).get("stop", 90))
     used = int(262144 * 83 / 100) + 1
     sid = "ses_double"
     now = int(time.time() * 1000)
@@ -349,7 +348,7 @@ def test_phase2_double_crisis():
 
 def test_phase3_generation_and_route():
     paths = make_paths("gen")
-    kr = copy_key_rule(paths["key_rule"])
+    copy_key_rule(paths["key_rule"])
     p = set_loop_for_process(paths, "main")
 
     if routes_sessions is None:

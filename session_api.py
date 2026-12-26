@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-import sys
 import threading
 import time
 import traceback
@@ -114,7 +113,8 @@ class AgentApi:
             ent["end"] = now
 
     def _trace_id(self, act, cmd):
-        self._seq += 1
+        with self._lock:
+            self._seq += 1
         raw = "%s|%s|%d" % (act, json.dumps(cmd, sort_keys=True, default=str), self._seq)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 

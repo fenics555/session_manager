@@ -1,8 +1,6 @@
 """Тест auto_handover.py: валодация эстафеты, анти-цикл, промпт (без UI и БД)."""
 
-import json
 import os
-import subprocess
 import sys
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

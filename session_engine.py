@@ -5,6 +5,8 @@ import subprocess
 import sys
 import time
 
+from paths import ESTAFETA_DIR
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.join(HERE, "core")
 if CORE not in sys.path:
@@ -346,7 +348,7 @@ def handover_emit(params=None, paths=None):
     params = params or {}
     paths = paths or default_paths()
     kr = self_diag.read_json(paths.get("key_rule"), {})
-    estafeta_dir = paths.get("estafeta_dir") or r"D:\AI\ЭСТАФЕТЫ"
+    estafeta_dir = paths.get("estafeta_dir") or str(ESTAFETA_DIR)
     title = params.get("title") or ""
     goal = params.get("goal") or params.get("note") or ""
     steps = params.get("steps")

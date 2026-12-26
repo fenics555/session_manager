@@ -182,7 +182,7 @@ def lock_race8_worker(idx, paths):
 
 def test_parallel_windows():
     paths = make_paths("parallel")
-    kr = copy_key_rule(paths["key_rule"])
+    copy_key_rule(paths["key_rule"])
     set_loop(paths)
 
     now = time.strftime("%Y-%m-%d %H:%M:%S")

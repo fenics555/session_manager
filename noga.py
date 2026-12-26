@@ -3,7 +3,8 @@ import os
 import sqlite3
 import sys
 import time
-import unicodedata
+
+from paths import KILO_DB
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.join(HERE, "core")
@@ -14,7 +15,7 @@ import guards
 import providers
 import self_diag
 
-DB_DEFAULT = os.environ.get("KILO_DB") or r"C:\Users\User\.local\share\kilo\kilo.db"
+DB_DEFAULT = os.environ.get("KILO_DB") or str(KILO_DB)
 CFG = os.path.join(HERE, "bridge_session.json")
 ATTEMPTS = 2
 PAUSE = 1.5

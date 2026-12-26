@@ -1,6 +1,8 @@
-import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, unicodedata, traceback, ctypes
+import json, glob, os, time, sys, hashlib, re, datetime, urllib.request, urllib.error, sqlite3, subprocess, shutil, traceback, ctypes
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import paths  # noqa: E402 — единый модуль корней репо (paths.py)
 import claim_queue as cq
 import guards
 import providers
@@ -51,19 +53,19 @@ ACTIVE_SEC = 600
 SPIKE_BYTES = 65536
 PROBE_TIMEOUT = 1.5
 # PLAN_LOOP_WATCH_UPGRADE Этап 1–2 (08.12.2026): Kilo-контур, строго mode=ro.
-KILO_DB = r"C:\Users\User\.local\share\kilo\kilo.db"
-KILO_LIMIT_DEFAULT = 262144   # limit.context из C:\Users\User\.config\kilo\kilo.jsonc
+KILO_DB = str(paths.KILO_DB)
+KILO_LIMIT_DEFAULT = 262144   # limit.context из config-дома Kilo (~\.config\kilo\kilo.jsonc)
 PCT_DOWNSHIFT = 78            # .clinerules §2.1 / SKILL_ide_noga_health.md §2.1 (подготовка эстафеты)
 PCT_HANDOVER = 82             # критический порог автоэстафеты — вызов auto_handover.py
 PCT_STOP = 85                 # жёсткий стоп сторожа (запас до автосжатия Kilo на 88%)
-# 23.11.2026: АВТОУДАЛЕНИЕ ПО ВРЕМЕНИ (не кнопкой). Срок — из дома: D:\AI\tmp\log\retention.json,
+# 23.11.2026: АВТОУДАЛЕНИЕ ПО ВРЕМЕНИ (не кнопкой). Срок — из дома: paths.RETENTION_FILE (tmp\log\retention.json),
 #   ключ "urn" (сигналы лежат в urn-папке: log\urn\cline\). По умолчанию 14 дней.
-RETENTION_FILE = r"D:\AI\tmp\log\retention.json"
+RETENTION_FILE = str(paths.RETENTION_FILE)
 
 # Мягкий необязательный мост в home_log; нет модуля — сторож работает как раньше.
 try:
-    if r"D:\AI\tools\agent" not in sys.path:
-        sys.path.insert(0, r"D:\AI\tools\agent")
+    if str(paths.AGENT_DIR) not in sys.path:
+        sys.path.insert(0, str(paths.AGENT_DIR))
     import home_log as _HL  # noqa: E402
 except ImportError:
     _HL = None

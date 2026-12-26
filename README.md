@@ -70,3 +70,11 @@
   `breaker_check` — состояние предохранителя (CLOSED/OPEN/HALF_OPEN) + очередь.
 - Контракт-гейт: `python -X utf8 D:\AI\tools\agent\dev\bridge_check.py` (класс Р, EXIT 0).
 - Тесты: `tests\test_providers_multi.py`, `tests\test_ai_bridges.py` в составе `tests\run_all_tests.py`.
+
+## Legacy write-ручки (26.12.2026, B3)
+
+`handover`, `ack`, `handover_emit`, `ralph_trigger` — write-команды, но `apply:true` для них
+не требуется: исторический контракт (зарегистрированы до гейта Эталона V3 §5, `apply` в схемах
+нет). Гейт `apply_required` (`session_api.py:203-208`) действует только на команды с
+`meta apply_required` (ныне `settings_set`). Пометки — в summary `tool.json`; поведение и схемы
+не изменены.

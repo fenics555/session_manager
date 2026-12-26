@@ -9,13 +9,16 @@
 Состояние: CLOSED -> HALF_OPEN -> OPEN (cooldown -> HALF_OPEN, если задан).
 """
 
-import ctypes
 import hashlib
 import json
 import os
 import re
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from paths import QUEUE_DIR
 
 CLOSED = "CLOSED"
 HALF_OPEN = "HALF_OPEN"
@@ -61,7 +64,7 @@ CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def default_queue_root():
-    return os.environ.get("SESSION_MANAGER_QUEUE") or r"D:\AI\tools\session_manager\queue"
+    return os.environ.get("SESSION_MANAGER_QUEUE") or str(QUEUE_DIR)
 
 
 def state_path(queue_root=None):

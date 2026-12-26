@@ -2,9 +2,9 @@ r"""AUTO_HANDOVER — 1-командная автономная эстафета
 
 Дом порогов: config/key_rule.json -> 78 подготовка, 82 критический (этот инструмент),
 85 жёсткий стоп сторожа, 88 — внутреннее автосжатие Kilo. Чисел здесь нет.
-Лог: D:\AI\tmp\log\urn\session_manager\handover.log
-Анти-цикл: D:\AI\tmp\log\urn\session_manager\handover.state.json (не более 3 подряд по теме).
-Lock: D:\AI\tmp\log\urn\session_manager\auto_handover.lock (файловый lock, cooldown 30 с).
+Лог: tmp\log\urn\session_manager\handover.log (paths.HANDOVER_LOG)
+Анти-цикл: tmp\log\urn\session_manager\handover.state.json (paths.HANDOVER_STATE, не более 3 подряд по теме).
+Lock: tmp\log\urn\session_manager\auto_handover.lock (файловый lock, cooldown 30 с — рядом с paths.HANDOVER_STATE).
 
 Вызов: python auto_handover.py --estafeta <путь.md> --topic "<тема>" [--dry-run]
 """
@@ -22,11 +22,11 @@ CORE = os.path.join(HERE, "core")
 if CORE not in sys.path:
     sys.path.insert(0, CORE)
 
-import claim_queue as cq
 import packet
 import loop_watch as lw
 import noga
 import self_diag
+from paths import CODE_EXE, ESTAFETA_DIR, HANDOVER_LOG, HANDOVER_STATE, SKILL_INDEX
 
 EXIT_OK = 0
 EXIT_VALIDATE = 2
@@ -42,7 +42,7 @@ def conf():
 
 
 def log_line(c, what):
-    path = c.get("log") or r"D:\AI\tmp\log\urn\session_manager\handover.log"
+    path = c.get("log") or str(HANDOVER_LOG)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     line = "%s | %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), what)
     with open(path, "a", encoding="utf-8") as f:
@@ -52,7 +52,7 @@ def log_line(c, what):
 
 
 def state_load(c):
-    path = c.get("state") or r"D:\AI\tmp\log\urn\session_manager\handover.state.json"
+    path = c.get("state") or str(HANDOVER_STATE)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     st = self_diag.read_json(path, {}) or {}
     st.setdefault("topics", {})
@@ -67,7 +67,7 @@ def state_save(path, st):
 
 
 def lock_path(c):
-    state = c.get("state") or r"D:\AI\tmp\log\urn\session_manager\handover.state.json"
+    state = c.get("state") or str(HANDOVER_STATE)
     return os.path.join(os.path.dirname(state), LOCK_NAME)
 
 
@@ -140,12 +140,12 @@ def validate(path, c):
 
 def build_prompt(topic, path, mode, marker=""):
     topic = (topic or "none").strip().upper().replace(" ", "_")
-    plan = os.path.join(r"D:\AI\ЭСТАФЕТЫ", "PLAN_%s.md" % topic)
+    plan = os.path.join(str(ESTAFETA_DIR), "PLAN_%s.md" % topic)
     lines = [
         "[START: dir=%s, mode=%s]" % (topic, mode or "ПОШАГОВО"),
         "Прими эстафету из %s и продолжай по %s" % (path, plan if os.path.exists(plan) else "плану темы (PLAN_%s.md нет)" % topic),
         "Режим: %s — не менять без команды владельца; первое чтение — раздел 1 эстафеты по карте %s" % (
-            mode or "ПОШАГОВО", r"D:\AI\repo\SKILL_index.md"),
+            mode or "ПОШАГОВО", str(SKILL_INDEX)),
     ]
     if marker:
         lines.append(marker)
@@ -171,7 +171,7 @@ def guard_topic(c, st, topic, count=True):
 
 
 def resolve_code_exe(c):
-    for cand in (c.get("code_exe"), r"D:\AI\VSCode\Code.exe", shutil.which("Code.exe"), shutil.which("code")):
+    for cand in (c.get("code_exe"), str(CODE_EXE), shutil.which("Code.exe"), shutil.which("code")):
         if cand and os.path.exists(cand):
             return cand
     return None
