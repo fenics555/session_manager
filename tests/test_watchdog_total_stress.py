@@ -132,7 +132,8 @@ def write_simple_json(path, value):
         ensure(os.path.dirname(path))
         with open(path, "w", encoding="utf-8") as f:
             json.dump(value, f, ensure_ascii=False)
-    except Exception:
+    except Exception as exc:
+        print('test_watchdog_total_stress ERROR write_json: %s' % exc, file=sys.stderr)
         pass
 
 
