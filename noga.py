@@ -217,8 +217,8 @@ def measure(sid=None, key_rule_path=None, registry_path=None, db_path=None, src=
                     "%s %s [ЗАЩИТА BLIND | dir: ключ ноги не подтверждён | замер из UI запрещён, "
                     "est в первом футере запрещён | стоп на %d вызовах] | ses: UNKNOWN\n"
                     % (time.strftime("%Y-%m-%d"), time.strftime("%H:%M:%S"), blind_stop))
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                print("noga ERROR INBOX запись: %s" % exc, file=sys.stderr, flush=True)
     used = den = 0
     band = None
     rate = 0

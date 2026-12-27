@@ -673,8 +673,8 @@ def journal_add(key):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(logj, f, ensure_ascii=False)
         os.replace(tmp, HANDOVER_LOG)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("loop_watch ERROR HANDOVER_LOG запись: %s" % exc, file=sys.stderr, flush=True)
     return logj
 
 
@@ -1077,8 +1077,8 @@ def inbox_write(line, sid=None):
             if os.path.exists(INBOX) and os.path.getsize(INBOX) > 2048:
                 open(INBOX, "w", encoding="utf-8").write("")
             open(INBOX, "a", encoding="utf-8").write("[VIEW] " + line)
-        except Exception:
-            pass
+        except Exception as exc:
+            print("loop_watch ERROR INBOX view запись: %s" % exc, file=sys.stderr, flush=True)
 
 def emit(r):
     # 01.12.2026 (владелец): ДЕДУП ПЕРЕД записью — иначе неактивная сессия спамила INBOX/ALERT
@@ -1099,8 +1099,8 @@ def emit(r):
     try:
         open(ALERT, "a", encoding="utf-8").write(line)
         prune_alert(ALERT, KEEP_DAYS)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("loop_watch ERROR ALERT запись: %s" % exc, file=sys.stderr, flush=True)
     # 25.11.2026 (владелец): ИНЪЕКЦИЯ КРАХА в INBOX. Только ФАКТ + имя крах-скилла (без рекомендаций):
     # REVIVE (§5.1-5.2) сам обяжет сверить SKILL_crash_index.md и зафиксировать сбой по конституции.
     SKILL_MAP = {
@@ -1149,8 +1149,8 @@ def emit(r):
                 for k in list(seen.keys())[:100]:
                     del seen[k]
         json.dump(st, open(STATS, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("loop_watch ERROR STATS запись: %s" % exc, file=sys.stderr, flush=True)
     return line.strip()
 
 
@@ -1227,8 +1227,8 @@ def acquire_lock():
 
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        pass
+    except FileExistsError as exc:
+        print("loop_watch ERROR lock создание (гонка): %s" % exc, file=sys.stderr, flush=True)
     except Exception:
         return False
     else:
@@ -1318,8 +1318,8 @@ def inbox_personal(sid, line):
     try:
         p = os.path.join(INBOX_DIR, "inbox_%s.md" % sid)
         open(p, "a", encoding="utf-8").write(line)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("loop_watch ERROR inbox_personal запись: %s" % exc, file=sys.stderr, flush=True)
 
 
 def inbox_ttl(sid):
@@ -1355,8 +1355,8 @@ def registry_save(entries):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
         os.replace(tmp, REGISTRY)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("loop_watch ERROR реестр запись: %s" % exc, file=sys.stderr, flush=True)
 
 
 def first_prompt(con, sid):
@@ -1451,8 +1451,8 @@ def model_limit_for(con, sid, default):
         for k, v in (key_rule().get("model_limits") or {}).items():
             if m and str(k).lower() in m:
                 return int(v)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("loop_watch ERROR model_limits: %s" % exc, file=sys.stderr, flush=True)
     return lim
 
 def kilo_calls(con, sid, limit=WINDOW):

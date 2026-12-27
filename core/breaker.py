@@ -293,15 +293,15 @@ def write_pause(reason, note=None, queue_root=None, generation=None):
     try:
         with open(flag, "a", encoding="utf-8"):
             pass
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        print("breaker ERROR dead_letter.flag: %s" % exc, file=sys.stderr, flush=True)
     line = "[BREAKER] %s | generation=%s | %s%s\n" % (
         _now_iso(), generation if generation is not None else "-", reason, (" | " + note) if note else "")
     try:
         with open(notice_path(root), "a", encoding="utf-8") as f:
             f.write(line)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        print("breaker ERROR breaker_notice.log: %s" % exc, file=sys.stderr, flush=True)
     return flag
 
 

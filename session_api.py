@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sys
 import threading
 import time
 import traceback
@@ -49,8 +50,8 @@ class AgentApi:
         try:
             with open(self._journal, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
-        except OSError:
-            pass
+        except OSError as exc:
+            print("session_api ERROR журнал: %s" % exc, file=sys.stderr, flush=True)
         if self._log_fn:
             try:
                 self._log_fn(line)
@@ -247,7 +248,8 @@ class AgentApi:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(res, f, ensure_ascii=False)
             os.replace(tmp, path)
-        except OSError:
+        except OSError as exc:
+            self._log("[API] ответ %s не записан: %s" % (name, exc), "err")
             return
         ok = res.get("ok")
         self._log("[API] %-12s -> %s" % (res.get("cmd"), "OK" if ok else res.get("error")), "ok" if ok else "err")
